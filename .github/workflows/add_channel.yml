@@ -42,6 +42,9 @@ permissions:
   # Needed by the final step, which dispatches "Update Podcast Feeds" so the new
   # channel is ingested immediately instead of waiting for the hourly cron.
   actions: write
+  # Opens the onboarding tracking issue (closed by deploy-site once the whole
+  # history is online, with a mention of whoever ran this workflow).
+  issues: write
 
 jobs:
   add:
@@ -250,6 +253,18 @@ jobs:
             git rebase -q --onto FETCH_HEAD HEAD~1 HEAD
           done
           echo "::error::git push failed after 5 attempts."; exit 1
+
+      - name: Open the onboarding tracking issue
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_SLUG: ${{ github.event.inputs.slug }}
+          IN_AUTHOR: ${{ github.event.inputs.author }}
+          REQUESTER: ${{ github.triggering_actor }}
+        run: |
+          python scripts/onboarding_notify.py open \
+            --slug "$(echo "$IN_SLUG" | tr '[:upper:]' '[:lower:]' | xargs)" \
+            --author "$IN_AUTHOR" --requester "$REQUESTER"
 
       # Phase 4: the former "fast path" (bootstrap 3 episodes here and commit
       # the feed) is gone. Since phase 3 it published nothing by itself (the
