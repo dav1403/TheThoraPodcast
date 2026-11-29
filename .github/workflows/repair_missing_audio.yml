@@ -28,6 +28,8 @@ concurrency:
 permissions:
   contents: write
   issues: write
+  # Dispatch deploy-site when this run was started by another workflow (below).
+  actions: write
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -517,6 +519,17 @@ jobs:
           else
             gh issue create --title "$TITLE" --body "$BODY" --label "bug" && echo "Opened ingestion-zero issue."
           fi
+
+      # deploy-site listens to this workflow's completion (workflow_run), but
+      # GitHub never fires workflow_run for a run that GITHUB_TOKEN started
+      # (Add Channel dispatches us that way): the new channel would stay
+      # offline until the next scheduled run. Seen 28/11/2026 (rav-dan-tzarfati).
+      - name: Deploy the site (run started by another workflow)
+        if: steps.push.outcome == 'success' && github.actor == 'github-actions[bot]' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run deploy-site.yml --ref main --repo "${{ github.repository }}"
 
       - name: Generate run summary
         if: always() && steps.gate.outputs.run != 'false'

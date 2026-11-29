@@ -149,6 +149,15 @@ Add an entry to `channels.json` with `"enabled": true` and fill in the `platform
 will detect the missing feed and auto-bootstrap it with the last 10 episodes. Then run
 `backfill_platform_links.py` and `generate_channel_pages.py` manually.
 
+**Onboarding notification** — `add_channel.yml` opens a GitHub issue labelled
+`onboarding` (markers `<!-- onboarding-slug: x -->`, `<!-- requested-by: login -->`).
+After each verified deployment, `deploy-site.yml` runs `scripts/onboarding_notify.py`:
+channels whose backfill is done (`last_scan` set and `todo == []` in
+`backfill_state.json`; RSS channels as soon as they have episodes) get a comment
+mentioning the requester and the issue is closed. A pipeline run started by another
+workflow (GITHUB_TOKEN, e.g. Add Channel) dispatches `deploy-site.yml` itself, since
+GitHub does not fire `workflow_run` for those.
+
 ## Static Pages
 
 The site has two types of pages:

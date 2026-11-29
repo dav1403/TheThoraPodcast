@@ -82,6 +82,7 @@ jobs:
     outputs:
       deploy: ${{ steps.go.outputs.deploy == 'true' && !inputs.dry_run && github.ref == 'refs/heads/main' }}
       src: ${{ steps.src.outputs.sha }}
+      onboarding: ${{ steps.onboarding.outputs.complete }}
     env:
       PYTHONUNBUFFERED: '1'
       R2_ENDPOINT_URL:      ${{ secrets.R2_ENDPOINT_URL }}
@@ -207,6 +208,15 @@ jobs:
           python scripts/generate_channel_pages.py | tail -5
           python scripts/build_transcript_index.py --min-interval-hours 6
 
+      # Channels whose whole history is in THIS build (read by the verify job
+      # once the build is live, to close onboarding issues).
+      - name: Onboarding - channels with complete history
+        id: onboarding
+        if: steps.go.outputs.deploy == 'true'
+        continue-on-error: true
+        working-directory: site
+        run: python scripts/onboarding_notify.py snapshot --root .
+
       - name: Integrity of the generated artefacts (home.json, latest.json, search-index.json)
         if: steps.go.outputs.deploy == 'true'
         working-directory: site
@@ -301,6 +311,9 @@ jobs:
   verify:
     needs: [build, deploy]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write   # onboarding notification (last step)
     timeout-minutes: 30
     env:
       R2_ENDPOINT_URL:      ${{ secrets.R2_ENDPOINT_URL }}
@@ -345,3 +358,13 @@ jobs:
       - name: Submit the new episode pages to IndexNow (now that they are online)
         continue-on-error: true
         run: python scripts/site_deploy.py indexnow --list new-urls.txt --base "$SITE_URL"
+
+      # The build is verified live: tell whoever added a channel that its whole
+      # history is online (comment mentioning them + close the onboarding issue).
+      - name: Onboarding - notify channels whose history is now online
+        if: env.IS_PROD == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPLETE: ${{ needs.build.outputs.onboarding }}
+        run: python scripts/onboarding_notify.py notify --complete "$COMPLETE"
