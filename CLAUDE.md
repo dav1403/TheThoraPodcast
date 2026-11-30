@@ -156,7 +156,7 @@ will detect the missing feed and auto-bootstrap it with the last 10 episodes. Th
 `onboarding` (markers `<!-- onboarding-slug: x -->`, `<!-- requested-by: login -->`).
 After each verified deployment, `deploy-site.yml` runs `scripts/onboarding_notify.py`:
 channels whose backfill is done (`backfill_rules.history_complete`: `last_scan` set,
-`todo == []` and no `failed` id in `backfill_state.json`; RSS channels as soon as they
+`todo == []`, no `failed` id, and `yt_video_count` ≤ ids in processed.json ∪ feed; RSS channels as soon as they
 have episodes) get a comment
 mentioning the requester and the issue is closed. A pipeline run started by another
 workflow (GITHUB_TOKEN, e.g. Add Channel) dispatches `deploy-site.yml` itself, since

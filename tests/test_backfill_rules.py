@@ -51,7 +51,9 @@ def test_download_failure_requeues_then_gives_up():
 
 
 def test_history_complete():
-    assert r.history_complete(scanned(1))
-    assert not r.history_complete(scanned(1, failed=["x"]))
-    assert not r.history_complete({"todo": ["a"], "last_scan": "x"})
-    assert not r.history_complete({"todo": []})
+    assert r.history_complete(scanned(1), 0)
+    assert r.history_complete(scanned(1, yt_video_count=190), 190)
+    assert not r.history_complete(scanned(1, yt_video_count=190), 176)  # 30/11/2026
+    assert not r.history_complete(scanned(1, failed=["x"]), 0)
+    assert not r.history_complete({"todo": ["a"], "last_scan": "x"}, 0)
+    assert not r.history_complete({"todo": []}, 0)

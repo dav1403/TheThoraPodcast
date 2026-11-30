@@ -50,6 +50,7 @@ def complete_channels(root):
     root = Path(root)
     channels = _read_json(root / "channels.json", [])
     state = _read_json(root / "backfill_state.json", {})
+    processed = _read_json(root / "processed.json", {})
     done = {}
     for ch in channels:
         slug = ch.get("slug")
@@ -62,7 +63,8 @@ def complete_channels(root):
             done[slug] = {"episodes": len(entries), "youtube": None}
             continue
         s = state.get(slug) or {}
-        if history_complete(s):
+        n_done = len(set(processed.get(slug) or []) | {e.get("video_id") for e in entries})
+        if history_complete(s, n_done):
             done[slug] = {"episodes": len(entries), "youtube": s.get("yt_video_count")}
     return done
 
