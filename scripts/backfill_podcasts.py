@@ -11,9 +11,10 @@ from process_podcasts import (
     load_processed, save_processed, FEEDS_DIR, AUDIO_DIR, API_KEY, GITHUB_REPO,
     discover_channel_tab_ids, fetch_video_metadata, fetch_video_status,
 )
+import backfill_rules as rules
 
 BACKFILL_STATE_FILE = Path("backfill_state.json")
-RESCAN_DAYS = 7  # re-scan channel for new videos after this many days
+RESCAN_DAYS = rules.RESCAN_DAYS  # re-scan channel for new videos after this many days
 
 def load_backfill_state():
     if BACKFILL_STATE_FILE.exists():
@@ -61,28 +62,19 @@ def backfill_channel(channel_cfg, processed, state):
     already_done.update(e["video_id"] for e in entries)
     todo = ch_state.get("todo")
 
-    # Decide whether to run a fresh channel scan.
-    # todo=None  → never scanned yet.
-    # todo=[]    → previous scan found nothing new; re-scan after RESCAN_DAYS.
-    needs_rescan = False
-    if todo is None:
-        needs_rescan = True
-    elif not todo:
-        last_scan = ch_state.get("last_scan", "")
-        if not last_scan:
-            needs_rescan = True
-        else:
-            try:
-                days_since = (datetime.utcnow() - datetime.fromisoformat(last_scan)).days
-                needs_rescan = days_since >= RESCAN_DAYS
-            except Exception:
-                needs_rescan = True
+    # Decide whether to run a fresh channel scan (see backfill_rules.scan_due):
+    # never scanned, weekly, or daily while YouTube holds ids we don't have.
+    needs_rescan = rules.scan_due(ch_state, len(already_done), datetime.utcnow())
 
     if needs_rescan:
         todo, yt_count = discover_missing_videos(channel_id, already_done)
         ch_state["last_scan"] = datetime.utcnow().isoformat()
         ch_state["yt_video_count"] = yt_count
         ch_state.pop("exhausted", None)  # clean up legacy flag
+        # Given-up downloads are not in the feed, so the scan re-queued them:
+        # start them over with fresh attempts.
+        ch_state.pop("failed", None)
+        ch_state.pop("fail_counts", None)
         if not todo:
             ch_state["todo"] = []
             save_backfill_state(state)
@@ -169,6 +161,15 @@ def backfill_channel(channel_cfg, processed, state):
             print("  [" + slug + "] Uploaded -> " + audio_url)
         except Exception as e:
             print("  [" + slug + "] ERROR: " + str(e))
+            # Never drop the id silently (incident 30/11/2026: 15 videos lost
+            # on a transient yt-dlp error, channel then reported complete).
+            if rules.record_download_failure(ch_state, video_id):
+                print("  [" + slug + "] Re-queued " + video_id + " (attempt "
+                      + str(ch_state["fail_counts"][video_id]) + "/" + str(rules.MAX_DOWNLOAD_ATTEMPTS) + ").")
+            else:
+                print("  [" + slug + "] Giving up on " + video_id + " after "
+                      + str(rules.MAX_DOWNLOAD_ATTEMPTS) + " attempts; retried at the next re-scan.")
+            save_backfill_state(state)
             return 1
     pub_dt = datetime.fromisoformat(video["published"].replace("Z", "+00:00"))
     entries.append({
@@ -180,6 +181,8 @@ def backfill_channel(channel_cfg, processed, state):
     })
     processed.setdefault(slug, []).append(video["id"])
     save_processed(processed)
+    rules.record_download_success(ch_state, video_id)
+    save_backfill_state(state)
     save_feed_entries(feed_path, entries)
     build_rss_feed(channel_cfg, channel_info, entries, feed_path)
     print("  [" + slug + "] Done.")
@@ -198,20 +201,11 @@ def main():
     processed = load_processed()
     state = load_backfill_state()
     enabled = [ch for ch in channels if ch.get("enabled", True) and ch.get("source") != "rss"]
+    feed_ids = {ch["slug"]: {e["video_id"] for e in load_feed_entries(FEEDS_DIR / (ch["slug"] + ".xml"))}
+                for ch in enabled}
     def is_done(slug):
-        s = state.get(slug, {})
-        todo = s.get("todo")
-        if todo is None or todo:
-            return False  # never scanned, or has work to do
-        # todo is an empty list — done only if scanned recently enough
-        last_scan = s.get("last_scan", "")
-        if not last_scan:
-            return False
-        try:
-            days_since = (datetime.utcnow() - datetime.fromisoformat(last_scan)).days
-            return days_since < RESCAN_DAYS
-        except Exception:
-            return False
+        n_done = len(set(processed.get(slug, [])) | feed_ids.get(slug, set()))
+        return rules.is_done(state.get(slug, {}), n_done, datetime.utcnow())
     if all(is_done(ch["slug"]) for ch in enabled):
         print("All channels fully backfilled.")
         return

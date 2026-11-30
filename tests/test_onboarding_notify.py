@@ -20,12 +20,14 @@ def test_complete_channels(tmp_path):
     _write(tmp_path,
            [{"slug": "done"}, {"slug": "pending"}, {"slug": "never-scanned"},
             {"slug": "no-feed"}, {"slug": "rss-one", "source": "rss"},
-            {"slug": "disabled", "enabled": False}],
+            {"slug": "disabled", "enabled": False}, {"slug": "has-failed"}],
            {"done": {"todo": [], "last_scan": "2026-11-28T00:00:00", "yt_video_count": 50},
             "pending": {"todo": ["x"], "last_scan": "2026-11-28T00:00:00"},
             "no-feed": {"todo": [], "last_scan": "2026-11-28T00:00:00"},
-            "disabled": {"todo": [], "last_scan": "2026-11-28T00:00:00"}},
-           {"done": 48, "pending": 10, "never-scanned": 10, "rss-one": 7, "disabled": 3})
+            "disabled": {"todo": [], "last_scan": "2026-11-28T00:00:00"},
+            "has-failed": {"todo": [], "last_scan": "2026-11-28T00:00:00", "failed": ["z"]}},
+           {"done": 48, "pending": 10, "never-scanned": 10, "rss-one": 7, "disabled": 3,
+            "has-failed": 5})
     assert on.complete_channels(tmp_path) == {
         "done": {"episodes": 48, "youtube": 50},
         "rss-one": {"episodes": 7, "youtube": None},
