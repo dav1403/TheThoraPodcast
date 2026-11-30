@@ -20,16 +20,17 @@ def test_complete_channels(tmp_path):
     _write(tmp_path,
            [{"slug": "done"}, {"slug": "pending"}, {"slug": "never-scanned"},
             {"slug": "no-feed"}, {"slug": "rss-one", "source": "rss"},
-            {"slug": "disabled", "enabled": False}, {"slug": "has-failed"}],
-           {"done": {"todo": [], "last_scan": "2026-11-28T00:00:00", "yt_video_count": 50},
+            {"slug": "disabled", "enabled": False}, {"slug": "has-failed"}, {"slug": "gap"}],
+           {"done": {"todo": [], "last_scan": "2026-11-28T00:00:00", "yt_video_count": 48},
             "pending": {"todo": ["x"], "last_scan": "2026-11-28T00:00:00"},
             "no-feed": {"todo": [], "last_scan": "2026-11-28T00:00:00"},
             "disabled": {"todo": [], "last_scan": "2026-11-28T00:00:00"},
-            "has-failed": {"todo": [], "last_scan": "2026-11-28T00:00:00", "failed": ["z"]}},
+            "has-failed": {"todo": [], "last_scan": "2026-11-28T00:00:00", "failed": ["z"]},
+            "gap": {"todo": [], "last_scan": "2026-11-28T00:00:00", "yt_video_count": 9}},
            {"done": 48, "pending": 10, "never-scanned": 10, "rss-one": 7, "disabled": 3,
-            "has-failed": 5})
+            "has-failed": 5, "gap": 6})
     assert on.complete_channels(tmp_path) == {
-        "done": {"episodes": 48, "youtube": 50},
+        "done": {"episodes": 48, "youtube": 48},
         "rss-one": {"episodes": 7, "youtube": None},
     }
 

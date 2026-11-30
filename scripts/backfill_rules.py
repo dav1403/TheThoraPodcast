@@ -54,10 +54,16 @@ def is_done(ch_state: dict, n_done: int, now: datetime) -> bool:
     return ch_state.get("todo") == [] and not scan_due(ch_state, n_done, now)
 
 
-def history_complete(ch_state: dict) -> bool:
-    """Whole history in the feed: scanned, queue empty, no given-up download."""
+def history_complete(ch_state: dict, n_done: int) -> bool:
+    """Whole history in the feed: scanned, queue empty, no given-up download,
+    and nothing the last scan saw is unaccounted for (n_done = distinct ids in
+    processed.json ∪ feed). The last test caught the 30/11/2026 case: ids
+    dropped before backfill_rules existed left todo=[] with 176 of 190 handled.
+    """
+    yt_count = ch_state.get("yt_video_count")
     return bool(ch_state.get("last_scan")) and ch_state.get("todo") == [] \
-        and not ch_state.get("failed")
+        and not ch_state.get("failed") \
+        and not (isinstance(yt_count, int) and yt_count > n_done)
 
 
 def record_download_failure(ch_state: dict, video_id: str) -> bool:
