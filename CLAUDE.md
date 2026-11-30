@@ -101,6 +101,9 @@ YouTube Data API v3
 - Imports all helpers directly from `process_podcasts.py`
 - Round-robins one slot per channel per run, walking backwards through the uploads playlist
 - Tracks exhausted channels and pagination cursors in `backfill_state.json`
+- Scheduling rules live in `scripts/backfill_rules.py` (stdlib, unit-tested): a failed
+  download is re-queued (3 attempts, then listed in `failed`); a channel is re-scanned
+  weekly, or daily while YouTube lists more ids than processed.json ∪ feed holds
 
 **Platform links backfill (`backfill_platform_links.py`):**
 - Queries Apple iTunes API (public, no auth) and Deezer public API
@@ -152,8 +155,9 @@ will detect the missing feed and auto-bootstrap it with the last 10 episodes. Th
 **Onboarding notification** — `add_channel.yml` opens a GitHub issue labelled
 `onboarding` (markers `<!-- onboarding-slug: x -->`, `<!-- requested-by: login -->`).
 After each verified deployment, `deploy-site.yml` runs `scripts/onboarding_notify.py`:
-channels whose backfill is done (`last_scan` set and `todo == []` in
-`backfill_state.json`; RSS channels as soon as they have episodes) get a comment
+channels whose backfill is done (`backfill_rules.history_complete`: `last_scan` set,
+`todo == []` and no `failed` id in `backfill_state.json`; RSS channels as soon as they
+have episodes) get a comment
 mentioning the requester and the issue is closed. A pipeline run started by another
 workflow (GITHUB_TOKEN, e.g. Add Channel) dispatches `deploy-site.yml` itself, since
 GitHub does not fire `workflow_run` for those.

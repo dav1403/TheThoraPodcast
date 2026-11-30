@@ -12,8 +12,9 @@ Flow
      IS online): ``notify`` comments on each matching open issue, mentioning the
      requester (GitHub sends them an e-mail / mobile notification), and closes it.
 
-"History complete" = the backfill scanned the channel (``last_scan`` set) and
-its ``todo`` list is empty — the same test backfill_podcasts.py uses. RSS
+"History complete" = backfill_rules.history_complete: the channel was scanned
+(``last_scan`` set), its ``todo`` queue is empty and no download was given up
+(``failed`` empty). RSS
 channels have no backfill: complete as soon as their feed has episodes.
 
 Only the standard library is used (runs before/without requirements.txt).
@@ -26,6 +27,9 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from backfill_rules import history_complete  # noqa: E402
 
 LABEL = "onboarding"
 SLUG_RE = re.compile(r"<!--\s*onboarding-slug:\s*([a-z0-9-]+)\s*-->", re.I)
@@ -58,7 +62,7 @@ def complete_channels(root):
             done[slug] = {"episodes": len(entries), "youtube": None}
             continue
         s = state.get(slug) or {}
-        if s.get("last_scan") and s.get("todo") == []:
+        if history_complete(s):
             done[slug] = {"episodes": len(entries), "youtube": s.get("yt_video_count")}
     return done
 

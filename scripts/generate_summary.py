@@ -106,6 +106,8 @@ def main():
                     bf_status = "⏳ ongoing"
             else:
                 bf_status = "⏳ ongoing"
+            if ch_state.get("failed"):
+                bf_status = f"⚠️ {len(ch_state['failed'])} failed (retry at re-scan)"
 
             yt_dlp_count = ch_state.get("yt_video_count")
             if yt_dlp_count is not None:
