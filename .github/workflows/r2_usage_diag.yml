@@ -1,0 +1,46 @@
+name: R2 usage diagnostic (temporary)
+
+# Read-only: compares raw R2 GetObject counts with the new session counting.
+on:
+  push:
+    branches: [ccr-93511127-w3vztd]
+    paths: ['.github/workflows/r2_usage_diag.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CF_API_TOKEN:    ${{ secrets.CF_API_TOKEN }}
+      CF_ACCOUNT_ID:   ${{ secrets.CF_ACCOUNT_ID }}
+      R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+      R2_BUCKET_NAME:  ${{ secrets.R2_BUCKET_NAME }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.11'}
+      - run: pip install --quiet requests
+      - name: Old vs new download counts
+        run: |
+          cd scripts && python3 - <<'PY'
+          from datetime import date, timedelta
+          import stats_sources as src, stats_core as core
+          days = [date(2026, 11, 8) + timedelta(days=i) for i in range(28)]
+          new = src.fetch_r2_downloads(days)
+          import requests, os
+          s = requests.Session(); acc = src.cf_account_id()
+          print(f"{'day':10} {'raw':>7} {'new':>6} {'files':>6}")
+          for d in days:
+              rows = []
+              start = f"{d}T00:00:00Z"; end = f"{d + timedelta(days=1)}T00:00:00Z"
+              # raw = old method (sum of mp3 GetObject requests)
+              r = s.post(src.CF_GRAPHQL, timeout=60, headers={"Authorization": "Bearer " + os.environ["CF_API_TOKEN"]},
+                         json={"query": src.R2_HOURLY_QUERY, "variables": {"account": acc, "bucket": os.environ["R2_BUCKET_NAME"],
+                               "limit": 10000, "start": start, "end": end}}).json()
+              raw = sum(n for _, _, n in src.parse_r2_hourly(r))
+              n = new[d.isoformat()]
+              print(f"{d}  {raw:>7,} {sum(n.values()):>6,} {len(n):>6,}")
+          PY
