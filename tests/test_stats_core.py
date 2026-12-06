@@ -139,15 +139,72 @@ def test_page_slug(path, slug):
     assert core.page_slug(path) == slug
 
 
-def test_parse_r2_groups():
+def test_parse_r2_hourly():
     payload = {"data": {"viewer": {"accounts": [{"r2OperationsAdaptiveGroups": [
-        {"sum": {"requests": 3}, "dimensions": {"objectName": "thetorahpodcast/AAAAAAAAAAA_x.mp3"}},
-        {"sum": {"requests": 2}, "dimensions": {"objectName": "AAAAAAAAAAA_y.mp3"}},
-        {"sum": {"requests": 9}, "dimensions": {"objectName": "_state/home.json"}},
+        {"sum": {"requests": 3}, "dimensions": {"objectName": "thetorahpodcast/AAAAAAAAAAA_x.mp3",
+                                                "datetimeHour": "2026-12-05T01:00:00Z"}},
+        {"sum": {"requests": 2}, "dimensions": {"objectName": "AAAAAAAAAAA_y.mp3",
+                                                "datetimeHour": "2026-12-05T02:00:00Z"}},
+        {"sum": {"requests": 9}, "dimensions": {"objectName": "_state/home.json",
+                                                "datetimeHour": "2026-12-05T01:00:00Z"}},
     ]}]}}}
-    assert sources.parse_r2_groups(payload) == {"AAAAAAAAAAA": 5}
+    assert sources.parse_r2_hourly(payload) == [("AAAAAAAAAAA", "2026-12-05T01:00:00Z", 3),
+                                                 ("AAAAAAAAAAA", "2026-12-05T02:00:00Z", 2)]
     with pytest.raises(RuntimeError):
-        sources.parse_r2_groups({"errors": [{"message": "unknown field"}]})
+        sources.parse_r2_hourly({"errors": [{"message": "unknown field"}]})
+
+
+def _h(i):
+    return f"2026-12-05T{i:02d}:00:00Z"
+
+
+def test_downloads_listener_range_requests_count_once():
+    # one listener seeking: 94 Range requests in one hour = 1 download
+    assert core.downloads_from_hourly({("A" * 11, _h(16)): 94}) == {"A" * 11: 1}
+    # two separate listening hours = 2
+    assert core.downloads_from_hourly({("A" * 11, _h(9)): 3, ("A" * 11, _h(20)): 1}) == {"A" * 11: 2}
+
+
+def test_downloads_bulk_hour_is_filtered():
+    # 1 100 files pulled once each in one hour (crawler) + a listener seeking in it
+    cells = {(f"{i:011d}", _h(1)): 1 for i in range(1100)}
+    cells[("L" * 11, _h(1))] = 6
+    cells[("Q" * 11, _h(10))] = 1            # a normal hour: kept
+    assert core.downloads_from_hourly(cells) == {"L" * 11: 1, "Q" * 11: 1}
+
+
+def test_downloads_hourly_poller_counts_one():
+    cells = {("P" * 11, _h(i)): 1 for i in range(24)}
+    assert core.downloads_from_hourly(cells) == {"P" * 11: 1}
+    cells = {("R" * 11, _h(i)): 1 for i in range(19)}   # below the threshold: real hours
+    assert core.downloads_from_hourly(cells) == {"R" * 11: 19}
+
+
+def test_fetch_r2_downloads_splits_full_windows(monkeypatch):
+    monkeypatch.setenv("CF_API_TOKEN", "x")
+    monkeypatch.setenv("CF_ACCOUNT_ID", "acc")
+    monkeypatch.setenv("R2_BUCKET_NAME", "b")
+    monkeypatch.setattr(sources, "R2_LIMIT", 3)
+    calls = []
+
+    class Resp:
+        status_code = 200
+        def __init__(self, rows): self._rows = rows
+        def raise_for_status(self): pass
+        def json(self): return {"data": {"viewer": {"accounts": [{"r2OperationsAdaptiveGroups": self._rows}]}}}
+
+    class Sess:
+        def post(self, url, timeout, headers, json):
+            v = json["variables"]; calls.append((v["start"], v["end"]))
+            hours = (int(v["end"][11:13]) or 24) - int(v["start"][11:13])
+            n = 3 if hours > 6 else 1          # "full" until the window is <= 6 h
+            return Resp([{"sum": {"requests": 1},
+                          "dimensions": {"objectName": f"V{v['start'][11:13]}{i:08d}_t.mp3",
+                                         "datetimeHour": v["start"]}} for i in range(n)])
+
+    out = sources.fetch_r2_downloads([date(2026, 12, 5)], session=Sess())
+    assert len(calls) > 1 and calls[0] == ("2026-12-05T00:00:00Z", "2026-12-06T00:00:00Z")
+    assert sum(out["2026-12-05"].values()) == 4      # 4 windows of 6 h, one file each
 
 
 def test_parse_ga_rows():

@@ -215,6 +215,45 @@ def video_id_from_object(name: str) -> str | None:
     return vid
 
 
+# --------------------------------------------------------------------------
+# R2 downloads: raw GetObject requests -> listening sessions
+# --------------------------------------------------------------------------
+# Measured 05/12/2026 (Cloudflare GraphQL, r2.dev gives no user agent):
+#   * one bulk downloader pulls ~1 100 whole files per hour, catalogue
+#     channel by channel, a few hours a day (~6 000 requests/day since ~22/11);
+#   * one client re-downloads 13 files every ~61 min, 24 h a day;
+#   * a real listener issues several Range requests (206) while seeking.
+# Counting raw requests showed ~8 000 "downloads"/day, mostly robots.
+BULK_FILES_PER_HOUR = 200   # distinct files in one hour above this = bulk crawl
+BULK_MIN_REQUESTS = 3       # in a bulk hour, keep only files hit this often
+POLLER_MIN_HOURS = 20       # active in >= 20 hours of a day = periodic robot
+
+
+def downloads_from_hourly(cells: dict[tuple[str, str], int]) -> dict[str, int]:
+    """One day of R2 reads -> {video_id: downloads}.
+
+    `cells` maps (video_id, hour) -> GetObject requests in that hour. A
+    download is one (file, hour) with activity, so the Range requests of one
+    listener count once. Hours where more than BULK_FILES_PER_HOUR distinct
+    files were read are a bulk crawl: only files with at least
+    BULK_MIN_REQUESTS requests there are kept (a listener seeking, not the
+    crawler's single pass). A file active in POLLER_MIN_HOURS or more hours
+    is a periodic robot and counts 1 for the day.
+    """
+    files_per_hour: dict[str, int] = {}
+    for (vid, hour), n in cells.items():
+        if n > 0:
+            files_per_hour[hour] = files_per_hour.get(hour, 0) + 1
+    hours_of: dict[str, int] = {}
+    for (vid, hour), n in cells.items():
+        if n <= 0:
+            continue
+        if files_per_hour[hour] > BULK_FILES_PER_HOUR and n < BULK_MIN_REQUESTS:
+            continue
+        hours_of[vid] = hours_of.get(vid, 0) + 1
+    return {v: (1 if h >= POLLER_MIN_HOURS else h) for v, h in hours_of.items()}
+
+
 def norm_title(s: str) -> str:
     s = unicodedata.normalize("NFKC", s or "").replace("’", "'")
     return re.sub(r"\s+", " ", s).strip().lower()
