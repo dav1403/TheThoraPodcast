@@ -131,7 +131,7 @@ def open_history(master: bytes, blob: bytes) -> dict:
 # {
 #   "v": 1,
 #   "daily": {
-#     "direct":   {"YYYY-MM-DD": {"<video_id>": requests}},        # Cloudflare R2
+#     "direct":   {"YYYY-MM-DD": {"<video_id>": downloads}},       # Cloudflare R2
 #     "site_page":{"YYYY-MM-DD": {"<event>|<rav url slug>": n}},  # GA4, pagePath
 #     "site_ep":  {"YYYY-MM-DD": {"<event>|<rav name>|<title>": n}}  # GA4 custom dims
 #   },
@@ -213,6 +213,43 @@ def video_id_from_object(name: str) -> str | None:
     if not VIDEO_ID_RE.match(vid) or (len(base) > 15 and base[11] not in "_."):
         return None
     return vid
+
+
+# --------------------------------------------------------------------------
+# R2 downloads: raw GetObject requests -> listening sessions
+# --------------------------------------------------------------------------
+# Measured 05-06/12/2026 (Cloudflare GraphQL, r2.dev gives no user agent):
+#   * a normal hour reads 20-60 distinct MP3s;
+#   * crawlers read 500-5 000 distinct files per hour, sometimes with many
+#     Range requests per file (22/11: 248 000 requests, 11 000 files);
+#   * one client re-downloads 13 files every ~61 min, 24 h a day;
+#   * a real listener issues several Range requests (206) while seeking.
+# Counting raw requests showed ~8 000 "downloads"/day, mostly robots.
+BULK_FILES_PER_HOUR = 100   # distinct files in one hour above this = crawl
+POLLER_MIN_HOURS = 20       # active in >= 20 hours of a day = periodic robot
+
+
+def downloads_from_hourly(cells: dict[tuple[str, str], int]) -> dict[str, int]:
+    """One day of R2 reads -> {video_id: downloads}.
+
+    `cells` maps (video_id, hour) -> GetObject requests in that hour. A
+    download is one (file, hour) with activity, so the Range requests of one
+    listener count once. Hours where more than BULK_FILES_PER_HOUR distinct
+    files were read are a crawl and are ignored entirely (a crawler with Range
+    requests cannot be told apart from listeners within that hour; the few
+    real listens lost are negligible next to the thousands of fake ones). A
+    file active in POLLER_MIN_HOURS or more hours counts 1 for the day.
+    """
+    files_per_hour: dict[str, int] = {}
+    for (vid, hour), n in cells.items():
+        if n > 0:
+            files_per_hour[hour] = files_per_hour.get(hour, 0) + 1
+    hours_of: dict[str, int] = {}
+    for (vid, hour), n in cells.items():
+        if n <= 0 or files_per_hour[hour] > BULK_FILES_PER_HOUR:
+            continue
+        hours_of[vid] = hours_of.get(vid, 0) + 1
+    return {v: (1 if h >= POLLER_MIN_HOURS else h) for v, h in hours_of.items()}
 
 
 def norm_title(s: str) -> str:
@@ -460,7 +497,8 @@ def build_dashboard(catalogue: dict, history: dict, reports: dict[str, dict], to
     Global totals come from the history itself, never from adding up the
     per-rav reports: a guest's course is also his host's course, so the sum
     of the reports counts it twice. Site plays = every audio_play of the
-    site (all pages, GA4 pagePath); direct = every R2 GetObject on an mp3.
+    site (all pages, GA4 pagePath); direct = R2 listening sessions
+    (downloads_from_hourly: robots filtered out).
     `reports` are the per-rav reports built in the same run (build_report).
     `backlog` = backlog.pending_backlog() (courses still to integrate), or
     None when backfill_state.json could not be read -> {"available": False}.

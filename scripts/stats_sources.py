@@ -5,7 +5,9 @@ inactive and the pipeline goes on with the others (never a silent zero: the
 workflow summary lists which sources ran).
 
   * Cloudflare R2 downloads — GraphQL Analytics dataset
-    `r2OperationsAdaptiveGroups` (GetObject requests per object, per day).
+    `r2OperationsAdaptiveGroups` (GetObject requests per object and hour),
+    turned into listening sessions by stats_core.downloads_from_hourly
+    (robots and Range requests filtered out).
     Needs CF_API_TOKEN (permission "Account Analytics: Read"). The account id
     is taken from CF_ACCOUNT_ID or, failing that, from the host of
     R2_ENDPOINT_URL (<account>.r2.cloudflarestorage.com). Retention on
@@ -50,36 +52,39 @@ def cf_account_id() -> str:
     raise SourceUnavailable("CF_ACCOUNT_ID absent and not derivable from R2_ENDPOINT_URL")
 
 
-R2_QUERY = """
-query R2Downloads($account: string!, $day: Date!, $bucket: string!) {
+R2_HOURLY_QUERY = """
+query R2Hourly($account: string!, $start: Time!, $end: Time!, $bucket: string!, $limit: uint64!) {
   viewer {
     accounts(filter: {accountTag: $account}) {
       r2OperationsAdaptiveGroups(
-        limit: 10000
-        filter: {date: $day, bucketName: $bucket, actionType: "GetObject"}
+        limit: $limit
+        filter: {datetime_geq: $start, datetime_lt: $end, bucketName: $bucket, actionType: "GetObject",
+                 objectName_like: "%.mp3"}
       ) {
         sum { requests }
-        dimensions { objectName }
+        dimensions { objectName datetimeHour }
       }
     }
   }
 }
 """
+R2_LIMIT = 10000
 
 
-def parse_r2_groups(payload: dict) -> dict[str, int]:
-    """GraphQL response -> {video_id: requests} (non-MP3 objects ignored)."""
+def parse_r2_hourly(payload: dict) -> list[tuple[str, str, int]]:
+    """GraphQL response -> [(video_id, hour, requests)] (non-MP3 objects ignored)."""
     if payload.get("errors"):
         msgs = "; ".join(str(e.get("message")) for e in payload["errors"])
         raise RuntimeError(f"Cloudflare GraphQL error: {msgs}")
     accounts = (((payload.get("data") or {}).get("viewer") or {}).get("accounts") or [])
-    out: dict[str, int] = {}
+    out = []
     for acc in accounts:
         for g in acc.get("r2OperationsAdaptiveGroups") or []:
-            vid = core.video_id_from_object((g.get("dimensions") or {}).get("objectName") or "")
+            dims = g.get("dimensions") or {}
+            vid = core.video_id_from_object(dims.get("objectName") or "")
             n = int(((g.get("sum") or {}).get("requests")) or 0)
             if vid and n > 0:
-                out[vid] = out.get(vid, 0) + n
+                out.append((vid, str(dims.get("datetimeHour") or ""), n))
     return out
 
 
@@ -93,17 +98,39 @@ def fetch_r2_downloads(days: list[date], session=None) -> dict[str, dict[str, in
     account = cf_account_id()
     import requests
     s = session or requests.Session()
-    out = {}
-    for d in days:
+
+    def window(start: datetime, end: datetime) -> list[tuple[str, str, int]]:
+        """Rows of [start, end); a window that hits the row limit is split in two."""
         r = s.post(CF_GRAPHQL, timeout=60,
                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                   json={"query": R2_QUERY,
-                         "variables": {"account": account, "day": d.isoformat(), "bucket": bucket}})
+                   json={"query": R2_HOURLY_QUERY,
+                         "variables": {"account": account, "bucket": bucket, "limit": R2_LIMIT,
+                                       "start": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                       "end": end.strftime("%Y-%m-%dT%H:%M:%SZ")}})
         if r.status_code in (401, 403):
             raise RuntimeError(f"Cloudflare API refused the token (HTTP {r.status_code}): "
                                "it needs the 'Account Analytics: Read' permission")
         r.raise_for_status()
-        out[d.isoformat()] = parse_r2_groups(r.json())
+        rows = parse_r2_hourly(r.json())
+        raw = len(((((r.json().get("data") or {}).get("viewer") or {}).get("accounts") or [{}])[0]
+                   .get("r2OperationsAdaptiveGroups") or []))
+        if raw >= R2_LIMIT:
+            if end - start <= timedelta(hours=1):
+                raise RuntimeError(f"Cloudflare R2: more than {R2_LIMIT} rows in one hour ({start})")
+            mid = start + (end - start) / 2
+            mid = mid.replace(minute=0, second=0, microsecond=0)
+            if mid <= start:
+                mid = start + timedelta(hours=1)
+            return window(start, mid) + window(mid, end)
+        return rows
+
+    out = {}
+    for d in days:
+        start = datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+        cells: dict[tuple[str, str], int] = {}
+        for vid, hour, n in window(start, start + timedelta(days=1)):
+            cells[(vid, hour)] = cells.get((vid, hour), 0) + n
+        out[d.isoformat()] = core.downloads_from_hourly(cells)
     return out
 
 
