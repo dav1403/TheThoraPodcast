@@ -131,7 +131,7 @@ def open_history(master: bytes, blob: bytes) -> dict:
 # {
 #   "v": 1,
 #   "daily": {
-#     "direct":   {"YYYY-MM-DD": {"<video_id>": requests}},        # Cloudflare R2
+#     "direct":   {"YYYY-MM-DD": {"<video_id>": downloads}},       # Cloudflare R2
 #     "site_page":{"YYYY-MM-DD": {"<event>|<rav url slug>": n}},  # GA4, pagePath
 #     "site_ep":  {"YYYY-MM-DD": {"<event>|<rav name>|<title>": n}}  # GA4 custom dims
 #   },
@@ -497,7 +497,8 @@ def build_dashboard(catalogue: dict, history: dict, reports: dict[str, dict], to
     Global totals come from the history itself, never from adding up the
     per-rav reports: a guest's course is also his host's course, so the sum
     of the reports counts it twice. Site plays = every audio_play of the
-    site (all pages, GA4 pagePath); direct = every R2 GetObject on an mp3.
+    site (all pages, GA4 pagePath); direct = R2 listening sessions
+    (downloads_from_hourly: robots filtered out).
     `reports` are the per-rav reports built in the same run (build_report).
     `backlog` = backlog.pending_backlog() (courses still to integrate), or
     None when backfill_state.json could not be read -> {"available": False}.
