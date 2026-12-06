@@ -58,7 +58,8 @@ query R2Hourly($account: string!, $start: Time!, $end: Time!, $bucket: string!, 
     accounts(filter: {accountTag: $account}) {
       r2OperationsAdaptiveGroups(
         limit: $limit
-        filter: {datetime_geq: $start, datetime_lt: $end, bucketName: $bucket, actionType: "GetObject"}
+        filter: {datetime_geq: $start, datetime_lt: $end, bucketName: $bucket, actionType: "GetObject",
+                 objectName_like: "%.mp3"}
       ) {
         sum { requests }
         dimensions { objectName datetimeHour }
