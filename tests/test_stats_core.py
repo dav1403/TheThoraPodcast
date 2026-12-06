@@ -166,11 +166,13 @@ def test_downloads_listener_range_requests_count_once():
 
 
 def test_downloads_bulk_hour_is_filtered():
-    # 1 100 files pulled once each in one hour (crawler) + a listener seeking in it
-    cells = {(f"{i:011d}", _h(1)): 1 for i in range(1100)}
-    cells[("L" * 11, _h(1))] = 6
+    # crawler hour: 1 100 files, some with Range requests -> ignored entirely
+    cells = {(f"{i:011d}", _h(1)): (8 if i % 2 else 1) for i in range(1100)}
     cells[("Q" * 11, _h(10))] = 1            # a normal hour: kept
-    assert core.downloads_from_hourly(cells) == {"L" * 11: 1, "Q" * 11: 1}
+    cells.update({(f"n{i:010d}", _h(11)): 3 for i in range(core.BULK_FILES_PER_HOUR)})
+    out = core.downloads_from_hourly(cells)
+    assert out["Q" * 11] == 1
+    assert len(out) == 1 + core.BULK_FILES_PER_HOUR   # at the threshold: kept
 
 
 def test_downloads_hourly_poller_counts_one():

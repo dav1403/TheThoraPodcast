@@ -218,14 +218,14 @@ def video_id_from_object(name: str) -> str | None:
 # --------------------------------------------------------------------------
 # R2 downloads: raw GetObject requests -> listening sessions
 # --------------------------------------------------------------------------
-# Measured 05/12/2026 (Cloudflare GraphQL, r2.dev gives no user agent):
-#   * one bulk downloader pulls ~1 100 whole files per hour, catalogue
-#     channel by channel, a few hours a day (~6 000 requests/day since ~22/11);
+# Measured 05-06/12/2026 (Cloudflare GraphQL, r2.dev gives no user agent):
+#   * a normal hour reads 20-60 distinct MP3s;
+#   * crawlers read 500-5 000 distinct files per hour, sometimes with many
+#     Range requests per file (22/11: 248 000 requests, 11 000 files);
 #   * one client re-downloads 13 files every ~61 min, 24 h a day;
 #   * a real listener issues several Range requests (206) while seeking.
 # Counting raw requests showed ~8 000 "downloads"/day, mostly robots.
-BULK_FILES_PER_HOUR = 200   # distinct files in one hour above this = bulk crawl
-BULK_MIN_REQUESTS = 3       # in a bulk hour, keep only files hit this often
+BULK_FILES_PER_HOUR = 100   # distinct files in one hour above this = crawl
 POLLER_MIN_HOURS = 20       # active in >= 20 hours of a day = periodic robot
 
 
@@ -235,10 +235,10 @@ def downloads_from_hourly(cells: dict[tuple[str, str], int]) -> dict[str, int]:
     `cells` maps (video_id, hour) -> GetObject requests in that hour. A
     download is one (file, hour) with activity, so the Range requests of one
     listener count once. Hours where more than BULK_FILES_PER_HOUR distinct
-    files were read are a bulk crawl: only files with at least
-    BULK_MIN_REQUESTS requests there are kept (a listener seeking, not the
-    crawler's single pass). A file active in POLLER_MIN_HOURS or more hours
-    is a periodic robot and counts 1 for the day.
+    files were read are a crawl and are ignored entirely (a crawler with Range
+    requests cannot be told apart from listeners within that hour; the few
+    real listens lost are negligible next to the thousands of fake ones). A
+    file active in POLLER_MIN_HOURS or more hours counts 1 for the day.
     """
     files_per_hour: dict[str, int] = {}
     for (vid, hour), n in cells.items():
@@ -246,9 +246,7 @@ def downloads_from_hourly(cells: dict[tuple[str, str], int]) -> dict[str, int]:
             files_per_hour[hour] = files_per_hour.get(hour, 0) + 1
     hours_of: dict[str, int] = {}
     for (vid, hour), n in cells.items():
-        if n <= 0:
-            continue
-        if files_per_hour[hour] > BULK_FILES_PER_HOUR and n < BULK_MIN_REQUESTS:
+        if n <= 0 or files_per_hour[hour] > BULK_FILES_PER_HOUR:
             continue
         hours_of[vid] = hours_of.get(vid, 0) + 1
     return {v: (1 if h >= POLLER_MIN_HOURS else h) for v, h in hours_of.items()}
