@@ -1,6 +1,6 @@
 name: R2 usage diagnostic (temporary)
 
-# Read-only: Cloudflare GraphQL Analytics. Runs only on pushes to this branch.
+# Read-only: Cloudflare GraphQL Analytics + public feeds. Runs only on pushes to this branch.
 on:
   push:
     branches: [ccr-93511127-w3vztd]
@@ -12,18 +12,23 @@ permissions:
 jobs:
   report:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       CF_API_TOKEN:    ${{ secrets.CF_API_TOKEN }}
       CF_ACCOUNT_ID:   ${{ secrets.CF_ACCOUNT_ID }}
       R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
       R2_BUCKET_NAME:  ${{ secrets.R2_BUCKET_NAME }}
     steps:
-      - name: Who reads the MP3s?
+      - uses: actions/checkout@v7
+        with: {sparse-checkout: /channels.json, sparse-checkout-cone-mode: false}
+      - name: DNS of the site
+        run: dig +short NS thetorahpodcast.net || true
+      - name: Who reads the MP3s (by channel, by burst)
         run: |
           python3 - <<'PY'
-          import json, os, collections, urllib.request
+          import json, os, re, collections, urllib.request
           from urllib.parse import urlsplit
+          import xml.etree.ElementTree as ET
           acc = (os.environ.get("CF_ACCOUNT_ID") or "").strip() or \
                 urlsplit(os.environ["R2_ENDPOINT_URL"]).netloc.split(".", 1)[0]
           B = os.environ["R2_BUCKET_NAME"]
@@ -35,47 +40,46 @@ jobs:
               d = json.load(urllib.request.urlopen(req, timeout=60))
               if d.get("errors"): print("GraphQL errors:", json.dumps(d["errors"])[:600])
               return (((d.get("data") or {}).get("viewer") or {}).get("accounts") or [{}])[0]
-          def short(n): return n.rsplit("/", 1)[-1][:70]
 
-          # 1) mp3 GetObject per day over the period (trend)
-          print("== mp3 GetObject per day: requests / distinct files ==")
-          for day in ["2026-11-21","2026-11-24","2026-11-27","2026-11-30","2026-12-02","2026-12-04","2026-12-05"]:
-              r = q("""query($a:string!,$b:string!,$d:Date!){viewer{accounts(filter:{accountTag:$a}){
-                r2OperationsAdaptiveGroups(limit:10000, filter:{date:$d, bucketName:$b, actionType:"GetObject"}){
-                  sum{requests} dimensions{objectName}}}}}""", {"d": day})
-              g = [x for x in r.get("r2OperationsAdaptiveGroups") or [] if (x["dimensions"]["objectName"] or "").endswith(".mp3")]
-              tot = sum(x["sum"]["requests"] for x in g)
-              hist = collections.Counter()
-              for x in g:
-                  n = x["sum"]["requests"]
-                  hist["1" if n == 1 else "2-3" if n <= 3 else "4-9" if n <= 9 else "10-19" if n <= 19 else "20-29" if n <= 29 else "30+"] += 1
-              print(f"  {day}: {tot:>6,} requests on {len(g):>5,} files   files by #requests: {dict(hist)}")
+          # map file -> channel from the public RSS feeds; count enclosure length=0
+          chans = [c["slug"] for c in json.load(open("channels.json", encoding="utf-8-sig")) if c.get("enabled", True)]
+          f2c = {}; zero = collections.Counter(); total = collections.Counter()
+          for s in chans:
+              try:
+                  x = urllib.request.urlopen(urllib.request.Request(f"https://thetorahpodcast.net/feeds/{s}.xml",
+                        headers={"User-Agent": "ttp-diag"}), timeout=60).read()
+              except Exception as e:
+                  print("feed", s, e); continue
+              for enc in ET.fromstring(x).iter("enclosure"):
+                  url = enc.get("url") or ""; f2c[url.rsplit("/", 1)[-1]] = s; total[s] += 1
+                  if (enc.get("length") or "0") in ("0", ""): zero[s] += 1
+          print("== enclosures with length=0 per feed ==")
+          for s in chans:
+              if total[s]: print(f"  {s:28} {zero[s]:>5} / {total[s]}")
+          from urllib.parse import unquote
+          def chan(name): return f2c.get(unquote(name.rsplit("/", 1)[-1])) or f2c.get(name.rsplit("/", 1)[-1]) or "?"
 
-          # 2) Dec 5: hourly pattern + status codes for the most-requested mp3s
           day = "2026-12-05"
-          r = q("""query($a:string!,$b:string!,$d:Date!){viewer{accounts(filter:{accountTag:$a}){
-            r2OperationsAdaptiveGroups(limit:10000, filter:{date:$d, bucketName:$b, actionType:"GetObject"},
-              orderBy:[sum_requests_DESC]){sum{requests} dimensions{objectName}}}}}""", {"d": day})
-          top = [x["dimensions"]["objectName"] for x in (r.get("r2OperationsAdaptiveGroups") or [])
-                 if (x["dimensions"]["objectName"] or "").endswith(".mp3")][:8]
-          for name in top:
-              h = q("""query($a:string!,$b:string!,$d:Date!,$o:string!){viewer{accounts(filter:{accountTag:$a}){
-                r2OperationsAdaptiveGroups(limit:1000, filter:{date:$d, bucketName:$b, actionType:"GetObject", objectName:$o},
-                  orderBy:[datetimeMinute_ASC]){sum{requests responseObjectSize} dimensions{datetimeMinute responseStatusCode}}}}}""",
-                {"d": day, "o": name})
-              rows = h.get("r2OperationsAdaptiveGroups") or []
-              mins = [x["dimensions"]["datetimeMinute"][11:16] for x in rows]
-              codes = collections.Counter(); size = 0
+          for hour in ["01", "07", "17", "23", "15"]:
+              r = q("""query($a:string!,$b:string!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){
+                r2OperationsAdaptiveGroups(limit:10000, filter:{datetime_geq:$s, datetime_lt:$e, bucketName:$b, actionType:"GetObject"}){
+                  sum{requests responseObjectSize} dimensions{objectName responseStatusCode}}}}}""",
+                {"s": f"{day}T{hour}:00:00Z", "e": f"{day}T{hour}:59:59Z"})
+              rows = [x for x in r.get("r2OperationsAdaptiveGroups") or [] if (x["dimensions"]["objectName"] or "").endswith(".mp3")]
+              by_c = collections.Counter(); codes = collections.Counter(); size = 0; n = 0
               for x in rows:
-                  codes[x["dimensions"]["responseStatusCode"]] += x["sum"]["requests"]; size += x["sum"]["responseObjectSize"] or 0
-              print(f"\n  {short(name)}\n    status {dict(codes)}  bytes served {size/1e6:.1f} MB")
-              print("    minutes:", " ".join(mins[:40]))
+                  k = x["sum"]["requests"]; n += k; size += x["sum"]["responseObjectSize"] or 0
+                  codes[x["dimensions"]["responseStatusCode"]] += k; by_c[chan(x["dimensions"]["objectName"])] += k
+              print(f"\n== {day} {hour}h: {n:,} mp3 GETs, {size/1e9:.2f} GB served, {size/max(n,1)/1e6:.2f} MB/request, status {dict(codes)}")
+              print("   by channel:", by_c.most_common(8))
 
-          # 3) all mp3 GetObject on Dec 5 by hour (is there a periodic spike?)
+          # the ~hourly full re-downloads: which files/channels, since when
           r = q("""query($a:string!,$b:string!,$d:Date!){viewer{accounts(filter:{accountTag:$a}){
-            r2OperationsAdaptiveGroups(limit:100, filter:{date:$d, bucketName:$b, actionType:"GetObject"}){
-              sum{requests} dimensions{datetimeHour}}}}}""", {"d": day})
-          print("\n== all GetObject on", day, "by hour ==")
-          for x in sorted(r.get("r2OperationsAdaptiveGroups") or [], key=lambda x: x["dimensions"]["datetimeHour"]):
-              print(f"  {x['dimensions']['datetimeHour'][11:13]}h {x['sum']['requests']:>6,}")
+            r2OperationsAdaptiveGroups(limit:10000, filter:{date:$d, bucketName:$b, actionType:"GetObject"}){
+              sum{requests} dimensions{objectName}}}}}""", {"d": day})
+          hourly = [(x["sum"]["requests"], x["dimensions"]["objectName"]) for x in r.get("r2OperationsAdaptiveGroups") or []
+                    if x["sum"]["requests"] >= 20 and (x["dimensions"]["objectName"] or "").endswith(".mp3")]
+          print(f"\n== files fetched >=20 times on {day}: {len(hourly)} ==")
+          for k, name in sorted(hourly, reverse=True):
+              print(f"  {k:>3}  {chan(name):24} {unquote(name.rsplit('/',1)[-1])[:60]}")
           PY
