@@ -1,0 +1,85 @@
+name: R2 usage diagnostic (temporary)
+
+# Read-only: queries Cloudflare GraphQL Analytics for the current billing
+# period (from 2026-11-20). Runs only on pushes to this diagnostic branch.
+on:
+  push:
+    branches: [ccr-93511127-w3vztd]
+    paths: ['.github/workflows/r2_usage_diag.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CF_API_TOKEN:    ${{ secrets.CF_API_TOKEN }}
+      CF_ACCOUNT_ID:   ${{ secrets.CF_ACCOUNT_ID }}
+      R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+      R2_BUCKET_NAME:  ${{ secrets.R2_BUCKET_NAME }}
+    steps:
+      - name: Query R2 operations and storage
+        run: |
+          python3 - <<'PY'
+          import json, os, collections, urllib.request
+          from urllib.parse import urlsplit
+          acc = (os.environ.get("CF_ACCOUNT_ID") or "").strip() or \
+                urlsplit(os.environ["R2_ENDPOINT_URL"]).netloc.split(".", 1)[0]
+          def q(query, variables):
+              req = urllib.request.Request("https://api.cloudflare.com/client/v4/graphql",
+                  data=json.dumps({"query": query, "variables": variables}).encode(),
+                  headers={"Authorization": "Bearer " + os.environ["CF_API_TOKEN"],
+                           "Content-Type": "application/json"})
+              d = json.load(urllib.request.urlopen(req, timeout=60))
+              if d.get("errors"): print("GraphQL errors:", d["errors"])
+              return ((d.get("data") or {}).get("viewer") or {}).get("accounts") or [{}]
+          start, end = "2026-11-20", "2026-12-06"
+          ops = q("""query($a:string!,$s:Date!,$e:Date!){viewer{accounts(filter:{accountTag:$a}){
+            r2OperationsAdaptiveGroups(limit:10000, filter:{date_geq:$s, date_leq:$e}){
+              sum{requests} dimensions{date actionType bucketName}}}}}""", {"a": acc, "s": start, "e": end})
+          rows = ops[0].get("r2OperationsAdaptiveGroups") or []
+          A = {"ListBuckets","PutBucket","ListObjects","PutObject","CopyObject","CompleteMultipartUpload",
+               "CreateMultipartUpload","UploadPart","UploadPartCopy","ListMultipartUploads","ListParts",
+               "PutBucketEncryption","PutBucketCors","PutBucketLifecycleConfiguration","LifecycleStorageTierTransition"}
+          B = {"HeadBucket","HeadObject","GetObject","UsageSummary","GetBucketEncryption","GetBucketLocation",
+               "GetBucketCors","GetBucketLifecycleConfiguration"}
+          by_action = collections.Counter(); by_day = collections.defaultdict(lambda: [0, 0]); buckets = collections.Counter()
+          for r in rows:
+              a = r["dimensions"]["actionType"]; n = r["sum"]["requests"]; d = r["dimensions"]["date"]
+              by_action[a] += n; buckets[r["dimensions"]["bucketName"]] += n
+              cls = 0 if a in A else 1 if a in B else None
+              if cls is not None: by_day[d][cls] += n
+          ta = sum(v for k, v in by_action.items() if k in A); tb = sum(v for k, v in by_action.items() if k in B)
+          print(f"== Operations {start}..{end} ==")
+          for k, v in by_action.most_common(): print(f"  {k:32} {v:>12,}  ({'A' if k in A else 'B' if k in B else 'free'})")
+          print(f"  Class A total {ta:,}  -> ${max(0, ta-1e6)/1e6*4.5:.2f} (1M free)")
+          print(f"  Class B total {tb:,}  -> ${max(0, tb-1e7)/1e6*0.36:.2f} (10M free)")
+          print("  by bucket:", dict(buckets))
+          print("== Per day (Class A / Class B) ==")
+          for d in sorted(by_day): print(f"  {d}  A {by_day[d][0]:>10,}   B {by_day[d][1]:>12,}")
+          st = q("""query($a:string!,$s:Date!,$e:Date!){viewer{accounts(filter:{accountTag:$a}){
+            r2StorageAdaptiveGroups(limit:1000, filter:{date_geq:$s, date_leq:$e}, orderBy:[date_DESC]){
+              max{payloadSize metadataSize objectCount uploadCount} dimensions{date bucketName}}}}}""", {"a": acc, "s": start, "e": end})
+          print("== Storage (latest days) ==")
+          for r in (st[0].get("r2StorageAdaptiveGroups") or [])[:12]:
+              m = r["max"]; gb = (m["payloadSize"] + m["metadataSize"]) / 1e9
+              print(f"  {r['dimensions']['date']} {r['dimensions']['bucketName']:24} {gb:8.1f} GB  {m['objectCount']:>9,} objects"
+                    f"  -> ${max(0, gb-10)*0.015:.2f}/month")
+          # Where do GetObject reads go? one recent full day, by key prefix.
+          day = "2026-12-05"
+          g = q("""query($a:string!,$d:Date!,$b:string!){viewer{accounts(filter:{accountTag:$a}){
+            r2OperationsAdaptiveGroups(limit:10000, filter:{date:$d, bucketName:$b, actionType:"GetObject"},
+              orderBy:[sum_requests_DESC]){sum{requests} dimensions{objectName}}}}}""",
+            {"a": acc, "d": day, "b": os.environ["R2_BUCKET_NAME"]})
+          pref = collections.Counter(); top = []
+          for r in g[0].get("r2OperationsAdaptiveGroups") or []:
+              name = r["dimensions"]["objectName"] or ""; n = r["sum"]["requests"]
+              key = "audio .mp3" if name.endswith(".mp3") else (name.split("/")[0] + "/" if "/" in name else name)
+              pref[key] += n; top.append((n, name))
+          print(f"== GetObject on {day} by prefix (top 10k objects) ==")
+          for k, v in pref.most_common(15): print(f"  {k[:60]:60} {v:>10,}")
+          print("  top objects:")
+          for n, name in sorted(top, reverse=True)[:15]: print(f"    {n:>8,}  {name[:90]}")
+          PY
