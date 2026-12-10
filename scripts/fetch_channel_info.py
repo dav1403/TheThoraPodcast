@@ -9,12 +9,13 @@ import json
 import os
 import sys
 import html
+import uuid
 import requests
 import anthropic
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from llm_util import first_text  # noqa: E402
+from llm_util import anthropic_client, first_text, ph_kwargs  # noqa: E402
 
 API_KEY       = os.environ.get("YOUTUBE_API_KEY")
 ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY")
@@ -27,11 +28,11 @@ if not ANTHROPIC_KEY:
 CHANNELS_FILE = Path("channels.json")
 FEEDS_DIR     = Path("feeds")
 
-client = anthropic.Anthropic(api_key=ANTHROPIC_KEY)
+client = anthropic_client(anthropic, ANTHROPIC_KEY)
 MODEL  = "claude-haiku-5-5"
 
 
-def _complete(prompt: str, max_tokens: int) -> str:
+def _complete(prompt: str, max_tokens: int, trace_id: str | None = None) -> str:
     """Single-turn text generation. Haiku 5.5 thinks by default and thinking
     counts against max_tokens: effort "low" plus headroom in max_tokens.
     A refused or truncated answer raises, so main() skips the channel instead
@@ -41,6 +42,7 @@ def _complete(prompt: str, max_tokens: int) -> str:
         max_tokens=max_tokens,
         messages=[{"role": "user", "content": prompt}],
         extra_body={"output_config": {"effort": "low"}},
+        **ph_kwargs(client, trace_id),
     )
     if resp.stop_reason in ("refusal", "max_tokens"):
         raise RuntimeError(f"Claude stop_reason={resp.stop_reason}")
@@ -110,8 +112,9 @@ Retourne uniquement le texte, sans introduction."""
 Insiste sur : écoute en arrière-plan, sans pub, sans contenu inapproprié, pureté de l'âme.
 Retourne uniquement le texte."""
 
-    page_description = _complete(page_desc_prompt, max_tokens=4096)
-    seo_description = _complete(meta_prompt, max_tokens=2048).strip('"')
+    trace_id = str(uuid.uuid4())  # one turn per channel: both generations share a trace
+    page_description = _complete(page_desc_prompt, max_tokens=4096, trace_id=trace_id)
+    seo_description = _complete(meta_prompt, max_tokens=2048, trace_id=trace_id).strip('"')
 
     return {
         "seo_description":  seo_description,

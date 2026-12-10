@@ -29,7 +29,7 @@ from urllib.parse import quote
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).parent))
 
-from llm_util import first_text  # noqa: E402
+from llm_util import anthropic_client, first_text, ph_kwargs  # noqa: E402
 
 try:
     import anthropic as _anthropic
@@ -453,7 +453,7 @@ def find_theme_episodes(theme, channels, max_per_channel=3):
 def generate_text(prompt, max_tokens=2048):
     if not ANTHROPIC_KEY or not _anthropic:
         return None
-    client = _anthropic.Anthropic(api_key=ANTHROPIC_KEY)
+    client = anthropic_client(_anthropic, ANTHROPIC_KEY)
     try:
         msg = client.messages.create(
             model="claude-haiku-5-5",
@@ -462,6 +462,7 @@ def generate_text(prompt, max_tokens=2048):
             # Haiku 5.5 thinks by default and thinking counts against max_tokens:
             # effort "low" for a short social post, plus headroom in max_tokens.
             extra_body={"output_config": {"effort": "low"}},
+            **ph_kwargs(client),
         )
     except Exception as exc:  # noqa: BLE001
         # On credit/quota exhaustion: flag it for the CI alert step (visible
