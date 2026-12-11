@@ -18,7 +18,7 @@ from pathlib import Path
 import anthropic
 
 from feeds_util import channel_entry_files
-from llm_util import first_text
+from llm_util import anthropic_client, first_text, ph_kwargs, pipeline_logger
 
 THEMES = [
     "Chabbat",
@@ -105,6 +105,7 @@ def tag_batch(client: anthropic.Anthropic, titles: list[str]) -> list[list[str]]
         system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": f"Tag these {len(titles)} episodes:\n{numbered}"}],
         extra_body={"output_config": {"effort": "low"}},
+        **ph_kwargs(client),
     )
     if response.stop_reason in ("refusal", "max_tokens"):
         print(f"WARNING: Claude stop_reason={response.stop_reason} — batch left untagged")
@@ -130,7 +131,9 @@ def main():
         print("ERROR: ANTHROPIC_API_KEY not set")
         sys.exit(1)
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = anthropic_client(anthropic, api_key)
+    ph_log = pipeline_logger()  # exported to PostHog Logs (only these lines)
+    ph_log.info("tag_episodes run started", extra={"batch_size": BATCH_SIZE})
     total_tagged = 0
 
     # Channel feeds only: speaker feeds are copies, tagging them would spend
@@ -157,6 +160,8 @@ def main():
                     # tagged, and stop cleanly (exit 0) instead of failing
                     # silently under the workflow's `|| echo "WARNING..."`.
                     _flag_credit_error(e)
+                    ph_log.warning("tag_episodes stopped: Anthropic credits exhausted",
+                                   extra={"channel": entries_file.stem, "total_tagged": total_tagged})
                     print(
                         "ERROR: Anthropic credits/quota exhausted — stopping "
                         f"tagging (alert flag written for CI). {e}"
@@ -180,6 +185,7 @@ def main():
         )
         total_tagged += len(untagged_idx)
 
+    ph_log.info("tag_episodes run finished", extra={"total_tagged": total_tagged})
     print(f"\nDone. Total tagged: {total_tagged} episodes.")
 
 
