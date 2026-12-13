@@ -30,14 +30,26 @@ appended to $GITHUB_STEP_SUMMARY in GitHub Actions).
 ``--dry-run`` downloads, encodes and runs every check, but uploads nothing and
 writes no state (entries.json is left untouched).
 
-The entries.json must have been restored from the R2 state first
-(``site_state.py pull``) and pushed back afterwards, under the state lease —
-see .github/workflows/reencode_audio.yml. This script never touches the state
-in R2 itself.
+Two phases, so the state lease is held only for minutes (not for the hours of
+encoding, which would block feed ingestion):
+
+* ENCODE (``--no-state``): downloads, encodes, checks, uploads (with the
+  ``ttp-reencode`` metadata marker), verifies the uploaded size. entries.json
+  is only READ (read-only partial pull) to list the audio keys; no lease, no
+  state write. ``--workers N`` files run concurrently.
+* SIZES (``--sizes-only``): no download. For each entry whose R2 object carries
+  the marker, HEAD it and set ``file_size`` to the real ContentLength. Run it on
+  an entries.json pulled under the lease and push it back (see
+  .github/workflows/reencode_audio.yml). Idempotent: lost/late pushes are
+  healed by the next sizes pass.
+
+Without either flag (legacy single-phase), process_entry also updates
+file_size in the local entries.json. This script never touches the state in R2.
 
 USAGE
     py scripts/reencode_audio.py --channel rav-liran-ishai --dry-run
-    py scripts/reencode_audio.py --channel rav-liran-ishai --backup --limit 50
+    py scripts/reencode_audio.py --channel rav-liran-ishai --backup --limit 50 --no-state --workers 4
+    py scripts/reencode_audio.py --channel rav-liran-ishai --sizes-only
 
 Env: R2_ENDPOINT_URL, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME,
 R2_PUBLIC_URL (same as the pipeline).
@@ -50,7 +62,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -65,6 +79,8 @@ DURATION_TOLERANCE_SEC = 1.0
 # can drift by a few hundred b/s (ID3 tag, Xing frame): 2 % slack on the skip test.
 BITRATE_SLACK = 1.02
 LOG_FLUSH_EVERY = 25
+# Serialises every in-memory mutation / dump of the entries list across workers.
+ENTRIES_LOCK = threading.Lock()
 
 
 # --------------------------------------------------------------------------
@@ -172,10 +188,11 @@ def set_file_size(entries: list[dict], audio_url: str, new_size: int) -> int:
     were updated.
     """
     n = 0
-    for e in entries:
-        if e.get("audio_url") == audio_url:
-            e["file_size"] = int(new_size)
-            n += 1
+    with ENTRIES_LOCK:
+        for e in entries:
+            if e.get("audio_url") == audio_url:
+                e["file_size"] = int(new_size)
+                n += 1
     return n
 
 
@@ -246,6 +263,7 @@ def get_r2_client():
         aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
         aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
         config=Config(signature_version="s3v4", connect_timeout=30, read_timeout=300,
+                      max_pool_connections=64,
                       retries={"max_attempts": 5, "mode": "adaptive"}),
         region_name="auto",
     )
@@ -305,7 +323,8 @@ def process_entry(client, bucket: str, key: str, entry: dict, entries: list[dict
 
     if marked_done(metadata, args.bitrate):
         rec["status"] = "skip_done"
-        if not args.dry_run and entry.get("file_size") != old_size:
+        if (not args.dry_run and not getattr(args, "no_state", False)
+                and entry.get("file_size") != old_size):
             # Replaced by an earlier run whose state push never happened.
             set_file_size(entries, entry["audio_url"], old_size)
             rec["status"] = "skip_done_size_fixed"
@@ -357,83 +376,172 @@ def process_entry(client, bucket: str, key: str, entry: dict, entries: list[dict
         rec["status"] = "fail_upload_size_mismatch"
         rec["uploaded_size"] = int(after.get("ContentLength") or 0)
         return rec
-    set_file_size(entries, entry["audio_url"], new_size)
+    if not getattr(args, "no_state", False):
+        set_file_size(entries, entry["audio_url"], new_size)
     rec["status"] = "ok"
     return rec
 
 
-def run(args) -> int:
-    t0 = time.time()
+def _setup(args):
+    """Common prelude: entries, public base, bucket, client. Returns None on error."""
     entries_path = FEEDS_DIR / f"{args.channel}.entries.json"
     if not entries_path.exists():
         print(f"::error::{entries_path} not found (restore the state first: site_state.py pull)")
-        return 1
+        return None
     entries: list[dict] = json.loads(entries_path.read_text(encoding="utf-8"))
     public_base = os.environ.get("R2_PUBLIC_URL", "").rstrip("/")
     if not public_base:
         print("::error::R2_PUBLIC_URL not set: cannot derive R2 keys")
+        return None
+    return entries_path, entries, public_base, os.environ["R2_BUCKET_NAME"], get_r2_client()
+
+
+def _write_summary(md: str) -> None:
+    step = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step:
+        with open(step, "a", encoding="utf-8") as fh:
+            fh.write(md + "\n")
+
+
+def _work(client, bucket, key, entry, entries, args) -> dict:
+    """One file in its own temp dir (runs in a worker thread)."""
+    with tempfile.TemporaryDirectory(prefix="reenc-") as tmp:
+        try:
+            return process_entry(client, bucket, key, entry, entries, args, Path(tmp))
+        except Exception as exc:
+            return {"key": key, "video_id": entry.get("video_id"), "channel": args.channel,
+                    "status": "error", "error": f"{type(exc).__name__}: {exc}"[:300]}
+
+
+def run_sizes(args) -> int:
+    """--sizes-only: no download. For each entry whose R2 object carries our
+    marker, set file_size to the real ContentLength. Fast (one HEAD per file)."""
+    t0 = time.time()
+    prep = _setup(args)
+    if prep is None:
         return 1
-    bucket = os.environ["R2_BUCKET_NAME"]
-    client = get_r2_client()
+    entries_path, entries, public_base, bucket, client = prep
+    print(f"=== reencode_audio --sizes-only — {args.channel} {'(dry-run)' if args.dry_run else ''} ===")
+    todo, seen = [], set()
+    for entry in entries:
+        key = r2_key_from_url(entry.get("audio_url", ""), public_base)
+        if key and key not in seen:
+            seen.add(key)
+            todo.append((key, entry))
+
+    def check(item):
+        key, entry = item
+        try:
+            head = client.head_object(Bucket=bucket, Key=key)
+        except Exception as exc:
+            return key, entry, "error", f"{type(exc).__name__}: {exc}"[:200]
+        if not marked_done(dict(head.get("Metadata") or {}), args.bitrate):
+            return key, entry, "not_marked", 0
+        size = int(head.get("ContentLength") or 0)
+        if size > 0 and entry.get("file_size") != size:
+            return key, entry, "fix", size
+        return key, entry, "same", size
+
+    counts = {"fix": 0, "same": 0, "not_marked": 0, "error": 0}
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        for key, entry, status, val in pool.map(check, todo):
+            counts[status] += 1
+            if status == "fix":
+                set_file_size(entries, entry["audio_url"], val)
+            elif status == "error":
+                print(json.dumps({"key": key, "status": "error", "error": val}))
+    if counts["fix"] and not args.dry_run:
+        with ENTRIES_LOCK:
+            entries_path.write_text(dump_entries(entries), encoding="utf-8")
+    minutes = round((time.time() - t0) / 60, 1)
+    print(json.dumps({"channel": args.channel, "mode": "sizes-only", **counts, "minutes": minutes}))
+    _write_summary(f"## Tailles — `{args.channel}` : {counts['fix']} corrigée(s), {counts['same']} déjà bonnes, "
+                   f"{counts['not_marked']} non réencodée(s), {counts['error']} erreur(s) · {minutes} min\n")
+    return 1 if counts["error"] else 0
+
+
+def run(args) -> int:
+    if args.sizes_only:
+        return run_sizes(args)
+    t0 = time.time()
+    prep = _setup(args)
+    if prep is None:
+        return 1
+    entries_path, entries, public_base, bucket, client = prep
+    no_state = args.no_state or args.dry_run
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     log = None if args.dry_run else R2Log(client, bucket, day)
 
     mode = "DRY-RUN (no upload, no state write)" if args.dry_run else \
-        f"APPLY{' + backup' if args.backup else ''}"
-    print(f"=== reencode_audio — {args.channel} — {args.bitrate}k mono — {mode} ===")
+        f"APPLY{' + backup' if args.backup else ''}{' (no state)' if args.no_state else ''}"
+    print(f"=== reencode_audio — {args.channel} — {args.bitrate}k mono — {mode} — {args.workers} worker(s) ===")
 
     records: list[dict] = []
     seen: set[str] = set()
     attempts = no_key = 0
     stopped = ""
-    for entry in entries:
-        key = r2_key_from_url(entry.get("audio_url", ""), public_base)
-        if not key:
-            no_key += 1
-            continue
-        if key in seen:
-            continue
-        seen.add(key)
-        if args.limit is not None and attempts >= args.limit:
-            stopped = f"limit {args.limit} reached"
-            break
-        if args.max_minutes and (time.time() - t0) > args.max_minutes * 60:
-            stopped = f"time budget {args.max_minutes} min reached"
-            break
-        with tempfile.TemporaryDirectory(prefix="reenc-") as tmp:
-            try:
-                rec = process_entry(client, bucket, key, entry, entries, args, Path(tmp))
-            except Exception as exc:
-                rec = {"key": key, "video_id": entry.get("video_id"), "channel": args.channel,
-                       "status": "error", "error": f"{type(exc).__name__}: {exc}"[:300]}
-        if not rec["status"].startswith("skip_done"):
-            attempts += 1
-        records.append(rec)
-        print(json.dumps(rec, ensure_ascii=False))
-        if log is not None:
-            log.add(rec)
-            if rec["status"] in ("ok", "skip_done_size_fixed"):
-                # Persist progress after each replaced file (resumable).
-                entries_path.write_text(dump_entries(entries), encoding="utf-8")
-            if len(log.lines) % LOG_FLUSH_EVERY == 0:
-                log.flush()
+    pending: set = set()
+
+    def drain(block: bool) -> None:
+        """Collect finished futures (main thread only: journal + entries writes)."""
+        nonlocal attempts, pending
+        if not pending:
+            return
+        done, pending = wait(pending, timeout=None if block else 0, return_when=FIRST_COMPLETED)
+        for fut in done:
+            rec = fut.result()
+            if not rec["status"].startswith("skip_done"):
+                attempts += 1
+            records.append(rec)
+            print(json.dumps(rec, ensure_ascii=False))
+            if log is not None:
+                log.add(rec)
+                if not no_state and rec["status"] in ("ok", "skip_done_size_fixed"):
+                    # Persist progress after each replaced file (resumable).
+                    with ENTRIES_LOCK:
+                        entries_path.write_text(dump_entries(entries), encoding="utf-8")
+                if len(log.lines) % LOG_FLUSH_EVERY == 0:
+                    log.flush()
+
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        for entry in entries:
+            key = r2_key_from_url(entry.get("audio_url", ""), public_base)
+            if not key:
+                no_key += 1
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            # Keep at most `workers` files in flight; an in-flight file counts
+            # as an attempt for the limit (a skip_done frees its slot again).
+            while pending and (len(pending) >= args.workers or
+                               (args.limit is not None and attempts + len(pending) >= args.limit)):
+                drain(block=True)
+            if args.limit is not None and attempts >= args.limit:
+                stopped = f"limit {args.limit} reached"
+                break
+            if args.max_minutes and (time.time() - t0) > args.max_minutes * 60:
+                stopped = f"time budget {args.max_minutes} min reached"
+                break
+            pending.add(pool.submit(_work, client, bucket, key, entry, entries, args))
+            drain(block=False)
+        while pending:  # in-flight files always finish
+            drain(block=True)
 
     if log is not None:
-        if any(r["status"] in ("ok", "skip_done_size_fixed") for r in records):
-            entries_path.write_text(dump_entries(entries), encoding="utf-8")
+        if not no_state and any(r["status"] in ("ok", "skip_done_size_fixed") for r in records):
+            with ENTRIES_LOCK:
+                entries_path.write_text(dump_entries(entries), encoding="utf-8")
         log.flush()
 
     summary = summarize(records)
     summary.update({"channel": args.channel, "no_r2_key": no_key, "stopped": stopped or "end of channel",
-                    "minutes": round((time.time() - t0) / 60, 1)})
+                    "minutes": round((time.time() - t0) / 60, 1), "workers": args.workers})
     print("=== summary ===")
     print(json.dumps(summary, ensure_ascii=False, indent=1))
     md = summary_markdown(args.channel, summary, args.dry_run, args.bitrate)
     md += f"\nArrêt : {summary['stopped']} · {summary['minutes']} min · {no_key} entrée(s) hors R2\n"
-    step = os.environ.get("GITHUB_STEP_SUMMARY")
-    if step:
-        with open(step, "a", encoding="utf-8") as fh:
-            fh.write(md + "\n")
+    _write_summary(md)
     errors = sum(n for s, n in summary["by_status"].items() if s == "error" or s.startswith("fail_upload"))
     return 1 if errors else 0
 
@@ -451,7 +559,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-minutes", type=float, default=0,
                    help="stop cleanly after this many minutes (0 = no limit), so the "
                         "workflow still pushes the state before its timeout")
+    p.add_argument("--workers", type=int, default=4,
+                   help="files processed concurrently (default 4)")
+    p.add_argument("--no-state", action="store_true",
+                   help="encode phase: never write entries.json (the sizes phase does it later, "
+                        "under a short lease); the entries are only read to list the audio keys")
+    p.add_argument("--sizes-only", action="store_true",
+                   help="no download: set file_size to the real R2 ContentLength for every entry "
+                        "whose object carries the re-encode marker")
     args = p.parse_args(argv)
+    if args.workers < 1 or args.workers > 32:
+        p.error("--workers must be between 1 and 32")
+    if args.sizes_only and args.no_state:
+        p.error("--sizes-only and --no-state are mutually exclusive")
     if args.bitrate < 16 or args.bitrate > 320:
         p.error("--bitrate must be between 16 and 320")
     return run(args)

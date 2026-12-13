@@ -1,30 +1,38 @@
 name: Re-encode audio (64k mono, per channel)
 
-# Re-encodes the published MP3s of ONE channel in place (same R2 key, same
-# URL) to a lower mono bitrate, to halve the R2 storage bill.
+# Re-encodes the published MP3s of one or several channels in place (same R2
+# key, same URL) to a lower mono bitrate, to halve the R2 storage bill.
 # Plan: docs/PLAN-REENCODAGE-AUDIO.md (steps 2-4). Script: scripts/reencode_audio.py.
 #
-# Manual only, one channel per run, by batches (`limit`, ~1 500 files ≈ 3-4 h).
-# Resumable: files already re-encoded are skipped (metadata marker / ffprobe).
+# Manual only, by batches (`limit` per channel). Resumable: files already
+# re-encoded are skipped (metadata marker / ffprobe).
 #
-# State: the only state written is feeds/<channel>.entries.json (`file_size`,
-# the RSS <enclosure length>), under the state lease, by partial push — the same
-# write protocol as backfill_durations.yml. The RSS XML picks the new sizes up
-# at the next pipeline run (build_rss_feed runs for every channel).
-# dry_run=true (default): download + encode + checks, no upload, no lease, no
+# TWO PHASES, so ingestion is never blocked for hours:
+#   1. ENCODE (hours): `--no-state --workers N`. Downloads, encodes, checks,
+#      uploads under the same key with the metadata marker `ttp-reencode:
+#      mono-64k`. entries.json is only READ (read-only pull, to list the keys):
+#      no lease, no state write. This job has its OWN concurrency group, so the
+#      pipeline (repair_missing_audio.yml, group `podcast-pipeline`) keeps running.
+#   2. SIZES (minutes): takes the state lease (short TTL), partial pull of
+#      feeds/<channel>.entries.json, `--sizes-only` (HEAD each marked object, set
+#      file_size = real ContentLength, i.e. the RSS <enclosure length>), partial
+#      push (anti-loss guard), release. Runs even if the encode phase failed
+#      partially. Idempotent: a missed pass is healed by the next one.
+#
+# dry_run=true (default): encode + checks only, nothing uploaded, no lease, no
 # state write (read-only pull).
 #
-# Cost: public repo, so Actions minutes are free; R2 ops (≈1 GET + 1-2 PUT per
-# file) stay well under the free tier.
+# Cost: public repo, so Actions minutes are free; R2 ops (about 1 GET + 1-2 PUT
+# + a few HEAD per file) stay well under the free tier.
 
 on:
   workflow_dispatch:
     inputs:
       channel:
-        description: 'Channel slug (feeds/<slug>.entries.json), e.g. rav-liran-ishai'
+        description: 'Channel slug (feeds/<slug>.entries.json), or a comma-separated list (e.g. rav-a,rav-b)'
         required: true
       limit:
-        description: 'Max files examined this run (already re-encoded ones do not count)'
+        description: 'Max files examined per channel (already re-encoded ones do not count)'
         required: false
         default: '1500'
       dry_run:
@@ -39,12 +47,16 @@ on:
         description: 'Target mono bitrate in kbps'
         required: false
         default: '64'
+      workers:
+        description: 'Files encoded concurrently'
+        required: false
+        default: '4'
 
-# SAME group as the pipeline (repair_missing_audio.yml, "Update Podcast
-# Feeds"): never runs during an ingestion, and the pipeline waits for it.
-# Off main the group is suffixed, exactly like the pipeline's.
+# Its OWN group (NOT `podcast-pipeline`): the encode phase takes hours and must
+# not block feed ingestion. Only one re-encode at a time. The short state-write
+# phase is serialised against the pipeline by the state lease instead.
 concurrency:
-  group: podcast-pipeline${{ github.ref != 'refs/heads/main' && '-staging' || '' }}
+  group: reencode-audio${{ github.ref != 'refs/heads/main' && '-staging' || '' }}
   cancel-in-progress: false
 
 permissions:
@@ -60,18 +72,18 @@ env:
   R2_BUCKET_NAME:       ${{ secrets.R2_BUCKET_NAME }}
   R2_PUBLIC_URL:        ${{ secrets.R2_PUBLIC_URL }}
   # Inputs go through env (never interpolated into shell code).
-  CHANNEL: ${{ inputs.channel }}
+  CHANNELS: ${{ inputs.channel }}
   LIMIT:   ${{ inputs.limit }}
   BITRATE: ${{ inputs.bitrate }}
+  WORKERS: ${{ inputs.workers }}
   DRY_RUN: ${{ inputs.dry_run }}
   BACKUP:  ${{ inputs.backup }}
 
 jobs:
   reencode:
     runs-on: ubuntu-latest
-    # Budget: setup ~5 + lease wait <= 30 + script <= 270 (--max-minutes, it
-    # stops cleanly) + push <= 15 = 320 < 330. The lease TTL (330) covers the
-    # whole remaining job.
+    # Budget: setup ~5 + encode <= 260 (--max-minutes, stops cleanly; in-flight
+    # files finish) + lease wait <= 20 + pull/sizes ~10 + push <= 15 = 310 < 330.
     timeout-minutes: 330
     steps:
       - name: Checkout scripts
@@ -86,10 +98,16 @@ jobs:
 
       - name: Validate inputs
         run: |
-          [[ "$CHANNEL" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::invalid channel slug: $CHANNEL"; exit 1; }
-          [[ "$LIMIT" =~ ^[0-9]+$ ]]           || { echo "::error::limit must be an integer"; exit 1; }
-          [[ "$BITRATE" =~ ^[0-9]+$ ]]         || { echo "::error::bitrate must be an integer"; exit 1; }
-          echo "channel=$CHANNEL limit=$LIMIT bitrate=${BITRATE}k dry_run=$DRY_RUN backup=$BACKUP ref=${GITHUB_REF} state=$TTP_STATE_PREFIX"
+          [[ "$LIMIT" =~ ^[0-9]+$ ]]   || { echo "::error::limit must be an integer"; exit 1; }
+          [[ "$BITRATE" =~ ^[0-9]+$ ]] || { echo "::error::bitrate must be an integer"; exit 1; }
+          [[ "$WORKERS" =~ ^[0-9]+$ ]] || { echo "::error::workers must be an integer"; exit 1; }
+          ONLY_ARGS=()
+          for ch in ${CHANNELS//,/ }; do
+            [[ "$ch" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::invalid channel slug: $ch"; exit 1; }
+            ONLY_ARGS+=(--only "feeds/${ch}.entries.json")
+          done
+          [ ${#ONLY_ARGS[@]} -gt 0 ] || { echo "::error::no channel given"; exit 1; }
+          echo "channels=$CHANNELS limit=$LIMIT bitrate=${BITRATE}k workers=$WORKERS dry_run=$DRY_RUN backup=$BACKUP ref=${GITHUB_REF} state=$TTP_STATE_PREFIX"
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v6
@@ -104,41 +122,67 @@ jobs:
       - name: Install boto3
         run: python -m pip install --quiet boto3
 
-      # Same write protocol as the pipeline / backfill_durations: lease ->
-      # pull --record -> work -> push --base-record -> release.
-      - name: Take the state lease
-        if: env.DRY_RUN != 'true'
-        id: lease
-        run: python scripts/site_state.py lock acquire --ttl-minutes 330 --wait-minutes 30
-
-      - name: Restore the channel entries from R2
-        if: env.DRY_RUN != 'true'
+      # Read-only pull, no lease, no record: only used to list the audio keys.
+      - name: Restore the channel entries from R2 (read-only)
         run: |
-          python scripts/site_state.py pull --dest . --only "feeds/${CHANNEL}.entries.json" \
-            --record "$RUNNER_TEMP/rec.json"
+          ONLY_ARGS=()
+          for ch in ${CHANNELS//,/ }; do ONLY_ARGS+=(--only "feeds/${ch}.entries.json"); done
+          python scripts/site_state.py pull --dest . "${ONLY_ARGS[@]}"
 
-      # Dry-run: read-only pull, no lease, no record.
-      - name: Restore the channel entries from R2 (read-only, dry-run)
-        if: env.DRY_RUN == 'true'
-        run: python scripts/site_state.py pull --dest . --only "feeds/${CHANNEL}.entries.json"
-
-      - name: Re-encode
+      # Encode phase: no lease, no state write. All channels, one after the other
+      # (the time budget is shared); a failing channel does not stop the others.
+      - name: Re-encode (no state, no lease)
         id: reencode
+        timeout-minutes: 285
         run: |
           FLAGS=""
           [ "$DRY_RUN" = "true" ] && FLAGS="$FLAGS --dry-run"
           [ "$BACKUP" = "true" ]  && FLAGS="$FLAGS --backup"
-          python scripts/reencode_audio.py --channel "$CHANNEL" --limit "$LIMIT" \
-            --bitrate "$BITRATE" --max-minutes 270 $FLAGS
+          START=$(date +%s); RC=0
+          for ch in ${CHANNELS//,/ }; do
+            LEFT=$(( 260 - ( $(date +%s) - START ) / 60 ))
+            if [ "$LEFT" -lt 2 ]; then echo "::warning::time budget exhausted, skipping $ch"; RC=1; continue; fi
+            python scripts/reencode_audio.py --channel "$ch" --limit "$LIMIT" --bitrate "$BITRATE" \
+              --workers "$WORKERS" --max-minutes "$LEFT" --no-state $FLAGS || RC=1
+          done
+          exit $RC
 
-      # Pushed even if the script exited non-zero: every file it replaced has
-      # its new file_size written in entries.json, and must not be lost.
-      - name: Push the channel entries (partial push, anti-loss guard)
+      # Sizes phase: short lease. Skipped on dry-run (nothing was uploaded).
+      # Runs even if the encode phase failed partially: whatever was uploaded
+      # has its marker, so its real size is recorded.
+      - name: Take the state lease (short)
+        if: always() && env.DRY_RUN != 'true'
+        id: lease
+        run: python scripts/site_state.py lock acquire --ttl-minutes 30 --wait-minutes 20
+
+      - name: Restore the channel entries from R2 (under the lease)
         if: always() && env.DRY_RUN != 'true' && steps.lease.outcome == 'success'
+        id: pull
+        run: |
+          ONLY_ARGS=()
+          for ch in ${CHANNELS//,/ }; do ONLY_ARGS+=(--only "feeds/${ch}.entries.json"); done
+          python scripts/site_state.py pull --dest . "${ONLY_ARGS[@]}" --record "$RUNNER_TEMP/rec.json"
+
+      - name: Fix file_size from the real R2 sizes
+        if: always() && env.DRY_RUN != 'true' && steps.pull.outcome == 'success'
+        id: sizes
+        timeout-minutes: 20
+        run: |
+          RC=0
+          for ch in ${CHANNELS//,/ }; do
+            python scripts/reencode_audio.py --channel "$ch" --sizes-only --bitrate "$BITRATE" \
+              --workers 16 || RC=1
+          done
+          exit $RC
+
+      - name: Push the channel entries (partial push, anti-loss guard)
+        if: always() && env.DRY_RUN != 'true' && steps.pull.outcome == 'success'
         timeout-minutes: 15
         run: |
+          ONLY_ARGS=()
+          for ch in ${CHANNELS//,/ }; do ONLY_ARGS+=(--only "feeds/${ch}.entries.json"); done
           python scripts/site_state.py push --root . --base-record "$RUNNER_TEMP/rec.json" \
-            --only "feeds/${CHANNEL}.entries.json" --commit "$GITHUB_SHA"
+            "${ONLY_ARGS[@]}" --commit "$GITHUB_SHA"
 
       - name: Release the state lease
         if: always() && steps.lease.outcome == 'success'

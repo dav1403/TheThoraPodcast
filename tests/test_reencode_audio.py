@@ -309,3 +309,141 @@ def test_e2e_marked_file_with_stale_size_is_fixed(fake):
     rec = ra.process_entry(r2, "b", "a.mp3", entries[0], entries, _args(), work)
     assert rec["status"] == "skip_done_size_fixed"
     assert entries[0]["file_size"] == new_size
+
+
+# --------------------------------------------------------------------------
+# no-state / sizes-only / workers (run() against a fake R2)
+# --------------------------------------------------------------------------
+
+class _NoSuchKey(Exception):
+    response = {"Error": {"Code": "NoSuchKey"}}
+
+
+class FakeR2Full(FakeR2):
+    def get_object(self, Bucket, Key):
+        if Key not in self.objects:
+            raise _NoSuchKey()
+        import io
+        return {"Body": io.BytesIO(self.objects[Key]["Body"])}
+
+    def put_object(self, Bucket, Key, Body, ContentType=None):
+        self.objects[Key] = {"Body": Body, "ContentType": ContentType}
+
+    def upload_file(self, path, bucket, key, ExtraArgs=None, Config=None):
+        import time
+        time.sleep(0.05)  # let threads interleave
+        super().upload_file(path, bucket, key, ExtraArgs=ExtraArgs, Config=Config)
+
+
+def _run_args(**kw):
+    base = dict(channel="rav-test", bitrate=64, dry_run=False, backup=False, limit=None,
+                max_minutes=0, workers=1, no_state=False, sizes_only=False)
+    base.update(kw)
+    return argparse.Namespace(**base)
+
+
+def _setup_channel(tmp_path, monkeypatch, n=4):
+    src = tmp_path / "src.mp3"
+    _make_mp3(src, seconds=6)
+    r2 = FakeR2Full()
+    entries = []
+    for i in range(n):
+        r2.put_file(f"f{i}.mp3", src, ContentType="audio/mpeg")
+        entries.append({"video_id": f"v{i}", "audio_url": f"https://cdn.example.com/f{i}.mp3",
+                        "file_size": src.stat().st_size})
+    entries.append({"video_id": "ext", "audio_url": "https://elsewhere.example.org/x.mp3"})
+    work = tmp_path / "cwd"
+    (work / "feeds").mkdir(parents=True)
+    (work / "feeds" / "rav-test.entries.json").write_text(ra.dump_entries(entries), encoding="utf-8")
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(ra, "FEEDS_DIR", Path("feeds"))
+    monkeypatch.setattr(ra, "get_r2_client", lambda: r2)
+    monkeypatch.setenv("R2_PUBLIC_URL", "https://cdn.example.com")
+    monkeypatch.setenv("R2_BUCKET_NAME", "b")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    return r2, work / "feeds" / "rav-test.entries.json", src.stat().st_size
+
+
+@needs_ffmpeg
+def test_no_state_encodes_but_never_writes_entries(tmp_path, monkeypatch):
+    r2, path, old_size = _setup_channel(tmp_path, monkeypatch)
+    before = path.read_text(encoding="utf-8")
+    assert ra.run(_run_args(no_state=True, workers=3)) == 0
+    assert path.read_text(encoding="utf-8") == before
+    for i in range(4):
+        head = r2.head_object("b", f"f{i}.mp3")
+        assert head["Metadata"][ra.MARKER_KEY] == "mono-64k"
+        assert head["ContentLength"] < old_size
+    # second pass: all skip_done, still no state write, no re-upload
+    n_up = len(r2.uploads)
+    assert ra.run(_run_args(no_state=True, workers=3)) == 0
+    assert len(r2.uploads) == n_up
+    assert path.read_text(encoding="utf-8") == before
+
+
+@needs_ffmpeg
+def test_sizes_only_fixes_marked_objects_only(tmp_path, monkeypatch):
+    r2, path, old_size = _setup_channel(tmp_path, monkeypatch)
+    # f0..f2 re-encoded (marked), f3 left untouched (stereo 128k, not marked)
+    ra.run(_run_args(no_state=True, limit=3))
+    marked = [i for i in range(4) if r2.head_object("b", f"f{i}.mp3")["Metadata"].get(ra.MARKER_KEY)]
+    assert len(marked) == 3
+    assert ra.run(_run_args(sizes_only=True, workers=3)) == 0
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    for i in range(4):
+        real = r2.head_object("b", f"f{i}.mp3")["ContentLength"]
+        if i in marked:
+            assert entries[i]["file_size"] == real < old_size
+        else:
+            assert entries[i]["file_size"] == old_size  # unmarked: untouched
+    assert "file_size" not in entries[4]
+    # idempotent
+    snap = path.read_text(encoding="utf-8")
+    assert ra.run(_run_args(sizes_only=True)) == 0
+    assert path.read_text(encoding="utf-8") == snap
+
+
+@needs_ffmpeg
+def test_sizes_only_dry_run_writes_nothing(tmp_path, monkeypatch):
+    r2, path, _ = _setup_channel(tmp_path, monkeypatch)
+    ra.run(_run_args(no_state=True))
+    before = path.read_text(encoding="utf-8")
+    assert ra.run(_run_args(sizes_only=True, dry_run=True)) == 0
+    assert path.read_text(encoding="utf-8") == before
+
+
+@needs_ffmpeg
+def test_workers_3_same_result_as_workers_1(tmp_path, monkeypatch):
+    results = {}
+    for w in (1, 3):
+        sub = tmp_path / f"w{w}"
+        sub.mkdir()
+        r2, path, _ = _setup_channel(sub, monkeypatch)
+        assert ra.run(_run_args(workers=w)) == 0  # legacy single-phase: updates entries
+        sizes = {k: len(v["Body"]) for k, v in r2.objects.items() if k.endswith(".mp3")}
+        log = [json.loads(line) for k, v in r2.objects.items() if k.startswith(ra.LOG_PREFIX)
+               for line in v["Body"].decode().splitlines()]
+        results[w] = (sizes, json.loads(path.read_text(encoding="utf-8")),
+                      sorted(r["key"] for r in log), sorted(set(r["status"] for r in log)))
+    assert results[1] == results[3]
+    assert results[3][3] == ["ok"] and len(results[3][2]) == 4
+
+
+@needs_ffmpeg
+def test_limit_respected_with_workers(tmp_path, monkeypatch):
+    r2, path, _ = _setup_channel(tmp_path, monkeypatch)
+    ra.run(_run_args(no_state=True, workers=3, limit=2))
+    done = [i for i in range(4) if r2.head_object("b", f"f{i}.mp3")["Metadata"].get(ra.MARKER_KEY)]
+    assert len(done) == 2
+
+
+@needs_ffmpeg
+def test_max_minutes_stops_submitting_but_inflight_finish(tmp_path, monkeypatch):
+    r2, path, _ = _setup_channel(tmp_path, monkeypatch)
+    # budget exhausted right after the first submission
+    import types
+    calls = iter([0.0, 0.0] + [10_000.0] * 500)  # t0, first check, then over budget
+    monkeypatch.setattr(ra, "time", types.SimpleNamespace(time=lambda: next(calls)))
+    ra.run(_run_args(no_state=True, workers=2, max_minutes=1))
+    done = [i for i in range(4) if r2.head_object("b", f"f{i}.mp3")["Metadata"].get(ra.MARKER_KEY)]
+    assert 1 <= len(done) < 4
