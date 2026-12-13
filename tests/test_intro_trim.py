@@ -29,7 +29,7 @@ def test_encode_cmd_no_trim_has_no_ss():
     assert "-ss" not in cmd
     # Matches the historical command exactly (no behaviour change at 0).
     assert cmd == ["ffmpeg", "-i", "in.webm", "-vn", "-ar", "44100",
-                   "-ac", "2", "-b:a", "128k", "out.mp3", "-y"]
+                   "-ac", "1", "-b:a", "64k", "out.mp3", "-y"]
 
 
 def test_encode_cmd_with_trim_has_ss_before_input():

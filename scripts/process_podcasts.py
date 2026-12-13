@@ -469,7 +469,7 @@ def channel_intro_trim_sec(channel_cfg: dict) -> int:
 
 
 def build_ffmpeg_encode_cmd(src: Path, dst: Path, intro_trim_sec: int = 0) -> list[str]:
-    """Build the ffmpeg command that (re-)encodes ``src`` to a 128k stereo MP3.
+    """Build the ffmpeg command that (re-)encodes ``src`` to a 64k mono MP3 (spoken word; validated by ear on 13/12/2026).
 
     When ``intro_trim_sec`` > 0, a ``-ss <sec>`` input seek is inserted BEFORE
     ``-i`` so ffmpeg skips the first N seconds fast, and the stream is re-encoded
@@ -480,8 +480,8 @@ def build_ffmpeg_encode_cmd(src: Path, dst: Path, intro_trim_sec: int = 0) -> li
     cmd = ["ffmpeg"]
     if intro_trim_sec and intro_trim_sec > 0:
         cmd += ["-ss", str(int(intro_trim_sec))]
-    cmd += ["-i", str(src), "-vn", "-ar", "44100", "-ac", "2",
-            "-b:a", "128k", str(dst), "-y"]
+    cmd += ["-i", str(src), "-vn", "-ar", "44100", "-ac", "1",
+            "-b:a", "64k", str(dst), "-y"]
     return cmd
 
 
@@ -725,7 +725,7 @@ def download_via_cobalt(video_url: str, video_id: str, out_dir: Path,
             resp = requests.post(
                 f"{base_url}/",
                 json={"url": video_url, "downloadMode": "audio",
-                      "audioFormat": "mp3", "audioBitrate": "128"},
+                      "audioFormat": "mp3", "audioBitrate": "64"},
                 headers=headers,
                 timeout=30,
             )
@@ -793,8 +793,10 @@ def download_audio(video_url: str, out_dir: Path, intro_trim_sec: int = 0) -> Pa
         "postprocessors": [{
             "key":              "FFmpegExtractAudio",
             "preferredcodec":   "mp3",
-            "preferredquality": "128",
+            "preferredquality": "64",
         }],
+        # Mono: spoken word, halves the storage (pilot validated 13/12/2026).
+        "postprocessor_args": {"extractaudio": ["-ac", "1"]},
         "quiet":            True,
         "no_warnings":      True,
         "noprogress":       True,
