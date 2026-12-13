@@ -1,0 +1,145 @@
+name: Re-encode audio (64k mono, per channel)
+
+# Re-encodes the published MP3s of ONE channel in place (same R2 key, same
+# URL) to a lower mono bitrate, to halve the R2 storage bill.
+# Plan: docs/PLAN-REENCODAGE-AUDIO.md (steps 2-4). Script: scripts/reencode_audio.py.
+#
+# Manual only, one channel per run, by batches (`limit`, ~1 500 files ≈ 3-4 h).
+# Resumable: files already re-encoded are skipped (metadata marker / ffprobe).
+#
+# State: the only state written is feeds/<channel>.entries.json (`file_size`,
+# the RSS <enclosure length>), under the state lease, by partial push — the same
+# write protocol as backfill_durations.yml. The RSS XML picks the new sizes up
+# at the next pipeline run (build_rss_feed runs for every channel).
+# dry_run=true (default): download + encode + checks, no upload, no lease, no
+# state write (read-only pull).
+#
+# Cost: public repo, so Actions minutes are free; R2 ops (≈1 GET + 1-2 PUT per
+# file) stay well under the free tier.
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Channel slug (feeds/<slug>.entries.json), e.g. rav-liran-ishai'
+        required: true
+      limit:
+        description: 'Max files examined this run (already re-encoded ones do not count)'
+        required: false
+        default: '1500'
+      dry_run:
+        description: 'Dry-run: encode + checks only, nothing uploaded, no state write'
+        type: boolean
+        default: true
+      backup:
+        description: 'Keep each original under _reencode/backup/<key> (pilot)'
+        type: boolean
+        default: false
+      bitrate:
+        description: 'Target mono bitrate in kbps'
+        required: false
+        default: '64'
+
+# SAME group as the pipeline (repair_missing_audio.yml, "Update Podcast
+# Feeds"): never runs during an ingestion, and the pipeline waits for it.
+# Off main the group is suffixed, exactly like the pipeline's.
+concurrency:
+  group: podcast-pipeline${{ github.ref != 'refs/heads/main' && '-staging' || '' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # Off main, every state key lives under _state-staging/ (as in the pipeline).
+  TTP_STATE_PREFIX: ${{ github.ref == 'refs/heads/main' && '_state/' || '_state-staging/' }}
+  TTP_SNAPSHOT_PREFIX: ${{ github.ref == 'refs/heads/main' && '_state-snapshots/' || '_state-staging-snapshots/' }}
+  R2_ENDPOINT_URL:      ${{ secrets.R2_ENDPOINT_URL }}
+  R2_ACCESS_KEY_ID:     ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  R2_BUCKET_NAME:       ${{ secrets.R2_BUCKET_NAME }}
+  R2_PUBLIC_URL:        ${{ secrets.R2_PUBLIC_URL }}
+  # Inputs go through env (never interpolated into shell code).
+  CHANNEL: ${{ inputs.channel }}
+  LIMIT:   ${{ inputs.limit }}
+  BITRATE: ${{ inputs.bitrate }}
+  DRY_RUN: ${{ inputs.dry_run }}
+  BACKUP:  ${{ inputs.backup }}
+
+jobs:
+  reencode:
+    runs-on: ubuntu-latest
+    # Budget: setup ~5 + lease wait <= 30 + script <= 270 (--max-minutes, it
+    # stops cleanly) + push <= 15 = 320 < 330. The lease TTL (330) covers the
+    # whole remaining job.
+    timeout-minutes: 330
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+
+      - name: Validate inputs
+        run: |
+          [[ "$CHANNEL" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::invalid channel slug: $CHANNEL"; exit 1; }
+          [[ "$LIMIT" =~ ^[0-9]+$ ]]           || { echo "::error::limit must be an integer"; exit 1; }
+          [[ "$BITRATE" =~ ^[0-9]+$ ]]         || { echo "::error::bitrate must be an integer"; exit 1; }
+          echo "channel=$CHANNEL limit=$LIMIT bitrate=${BITRATE}k dry_run=$DRY_RUN backup=$BACKUP ref=${GITHUB_REF} state=$TTP_STATE_PREFIX"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg
+
+      - name: Install boto3
+        run: python -m pip install --quiet boto3
+
+      # Same write protocol as the pipeline / backfill_durations: lease ->
+      # pull --record -> work -> push --base-record -> release.
+      - name: Take the state lease
+        if: env.DRY_RUN != 'true'
+        id: lease
+        run: python scripts/site_state.py lock acquire --ttl-minutes 330 --wait-minutes 30
+
+      - name: Restore the channel entries from R2
+        if: env.DRY_RUN != 'true'
+        run: |
+          python scripts/site_state.py pull --dest . --only "feeds/${CHANNEL}.entries.json" \
+            --record "$RUNNER_TEMP/rec.json"
+
+      # Dry-run: read-only pull, no lease, no record.
+      - name: Restore the channel entries from R2 (read-only, dry-run)
+        if: env.DRY_RUN == 'true'
+        run: python scripts/site_state.py pull --dest . --only "feeds/${CHANNEL}.entries.json"
+
+      - name: Re-encode
+        id: reencode
+        run: |
+          FLAGS=""
+          [ "$DRY_RUN" = "true" ] && FLAGS="$FLAGS --dry-run"
+          [ "$BACKUP" = "true" ]  && FLAGS="$FLAGS --backup"
+          python scripts/reencode_audio.py --channel "$CHANNEL" --limit "$LIMIT" \
+            --bitrate "$BITRATE" --max-minutes 270 $FLAGS
+
+      # Pushed even if the script exited non-zero: every file it replaced has
+      # its new file_size written in entries.json, and must not be lost.
+      - name: Push the channel entries (partial push, anti-loss guard)
+        if: always() && env.DRY_RUN != 'true' && steps.lease.outcome == 'success'
+        timeout-minutes: 15
+        run: |
+          python scripts/site_state.py push --root . --base-record "$RUNNER_TEMP/rec.json" \
+            --only "feeds/${CHANNEL}.entries.json" --commit "$GITHUB_SHA"
+
+      - name: Release the state lease
+        if: always() && steps.lease.outcome == 'success'
+        run: python scripts/site_state.py lock release
