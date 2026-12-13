@@ -15,6 +15,12 @@ on:
         description: 'Override historical backfill budget; blank = use remaining budget from process step'
         required: false
         default: ''
+      scheduled:
+        description: 'true = started by the Cloudflare scheduler: treated as a scheduled run (the gate may stop it early)'
+        required: false
+        default: 'false'
+  # Fallback only: GitHub runs a few of these a day. The real cadence comes from
+  # the Cloudflare scheduler (cloudflare/scheduler/), every 30 min.
   schedule:
     - cron: '37 * * * *'
     - cron: '7 * * * *'
@@ -111,6 +117,7 @@ jobs:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           GITHUB_TOKEN:    ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO:     ${{ github.repository }}
+          PIPELINE_SCHEDULED: ${{ github.event.inputs.scheduled }}
         run: |
           python scripts/pipeline_gate.py check --observed-out "$RUNNER_TEMP/gate-observed.json" \
             || echo "run=true" >> "$GITHUB_OUTPUT"

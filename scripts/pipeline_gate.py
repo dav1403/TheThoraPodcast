@@ -143,6 +143,21 @@ def unknown_ids(observed: dict, record: dict) -> dict[str, list[str]]:
     return out
 
 
+def gate_event(env) -> str:
+    """The trigger the gate reasons about.
+
+    The Cloudflare scheduler (cloudflare/scheduler/) starts this workflow by
+    workflow_dispatch with the input scheduled=true, because GitHub delays then
+    drops most of its own cron runs (4-6 runs/day out of 48, measured 21/11-09/12/2026).
+    Such a run is a scheduled run in every respect, so it may stop early too.
+    A hand-made dispatch (scheduled unset) still always runs in full.
+    """
+    event = env.get("GITHUB_EVENT_NAME", "")
+    if event == "workflow_dispatch" and env.get("PIPELINE_SCHEDULED", "").strip().lower() == "true":
+        return "schedule"
+    return event
+
+
 def decide(record: dict | None, *, event: str, head_sha: str, manifest_etag: str,
            now: datetime, observed: dict | None, channels: list[dict],
            processable_fn=processable) -> tuple[bool, str]:
@@ -282,7 +297,7 @@ def cmd_check(args) -> int:
         Path(args.observed_out).write_text(json.dumps(observed), encoding="utf-8")
         s3, bucket = site_state.r2_client(4)
         record, _etag = site_state.get_json_with_etag(s3, bucket, _gate_key())
-        run, reason = decide(record, event=os.environ.get("GITHUB_EVENT_NAME", ""),
+        run, reason = decide(record, event=gate_event(os.environ),
                              head_sha=_git_head(), manifest_etag=_manifest_etag(s3, bucket),
                              now=datetime.now(timezone.utc), observed=observed, channels=channels)
     except Exception as exc:  # fail-safe: a broken gate never stops the pipeline

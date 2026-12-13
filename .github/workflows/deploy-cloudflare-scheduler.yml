@@ -1,0 +1,70 @@
+name: Deploy Cloudflare scheduler
+
+# Deploys cloudflare/scheduler (the Worker that starts "Update Podcast Feeds"
+# every 30 min, because GitHub drops most of its own cron runs). GitHub is only
+# used here to deploy; at run time the Worker does not depend on GitHub's cron.
+#
+# Secrets (repo settings > Secrets and variables > Actions):
+#   CLOUDFLARE_WORKERS_TOKEN  Cloudflare API token, template "Edit Cloudflare Workers"
+#   SCHEDULER_GH_TOKEN        fine-grained GitHub token: this repo only, Actions read & write
+#   R2_ENDPOINT_URL           already set; the Cloudflare account id is read from it
+# Cost: ~1 min per manual deploy, no schedule.
+
+# Manual only: run it after changing cloudflare/scheduler/ (Actions > Deploy
+# Cloudflare scheduler > Run workflow).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-cloudflare-scheduler
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: cloudflare/scheduler
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: cloudflare/scheduler
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Unit tests
+        run: node --test test/index.test.mjs
+      - name: Check secrets
+        id: check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
+          GH_TOKEN_IN: ${{ secrets.SCHEDULER_GH_TOKEN }}
+        run: |
+          missing=""
+          [ -n "$CF_TOKEN" ] || missing="$missing CLOUDFLARE_WORKERS_TOKEN"
+          [ -n "$GH_TOKEN_IN" ] || missing="$missing SCHEDULER_GH_TOKEN"
+          if [ -n "$missing" ]; then
+            echo "::error::missing secret(s):$missing — nothing deployed"
+            exit 1
+          fi
+      - name: Account id (from R2_ENDPOINT_URL)
+        env:
+          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+        run: |
+          id=$(printf '%s' "$R2_ENDPOINT_URL" | sed -E 's#^https?://([0-9a-f]{32})\..*#\1#')
+          if ! printf '%s' "$id" | grep -Eq '^[0-9a-f]{32}$'; then echo "::error::cannot read the account id"; exit 1; fi
+          echo "::add-mask::$id"
+          echo "CLOUDFLARE_ACCOUNT_ID=$id" >> "$GITHUB_ENV"
+      - name: Deploy Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
+        run: npx --yes wrangler@4 deploy
+      - name: Set the GitHub token secret on the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
+          GH_TOKEN_IN: ${{ secrets.SCHEDULER_GH_TOKEN }}
+        run: printf '%s' "$GH_TOKEN_IN" | npx --yes wrangler@4 secret put GH_TOKEN

@@ -197,3 +197,18 @@ def test_observation_errors_carry_no_text(monkeypatch):
     monkeypatch.setattr(pg, "rss_digest", lambda _u: "1:x")
     o = pg.observe(CHANNELS)
     assert o["errors"] == ["a: RuntimeError", "b: RuntimeError"] and "SECRET" not in json.dumps(o)
+
+
+def test_gate_event_cloudflare_dispatch_counts_as_schedule():
+    from pipeline_gate import gate_event
+    assert gate_event({"GITHUB_EVENT_NAME": "workflow_dispatch", "PIPELINE_SCHEDULED": "true"}) == "schedule"
+    assert gate_event({"GITHUB_EVENT_NAME": "workflow_dispatch", "PIPELINE_SCHEDULED": "True "}) == "schedule"
+
+
+def test_gate_event_manual_dispatch_still_full_run():
+    from pipeline_gate import gate_event
+    assert gate_event({"GITHUB_EVENT_NAME": "workflow_dispatch"}) == "workflow_dispatch"
+    assert gate_event({"GITHUB_EVENT_NAME": "workflow_dispatch", "PIPELINE_SCHEDULED": "false"}) == "workflow_dispatch"
+    assert gate_event({"GITHUB_EVENT_NAME": "schedule", "PIPELINE_SCHEDULED": "true"}) == "schedule"
+    assert gate_event({"GITHUB_EVENT_NAME": "push", "PIPELINE_SCHEDULED": "true"}) == "push"
+    assert gate_event({}) == ""

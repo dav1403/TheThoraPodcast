@@ -1,0 +1,12 @@
+name = "ttp-scheduler"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+# Cron only: no public URL needed.
+workers_dev = false
+
+[triggers]
+# UTC. :07 and :37, the minutes the GitHub schedule already used.
+crons = ["7,37 * * * *"]
+
+[observability]
+enabled = true

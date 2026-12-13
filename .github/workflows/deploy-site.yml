@@ -41,6 +41,9 @@ on:
       - '!tests/**'
       - '!docs/**'
       - '!.github/**'
+      # Not part of the site: the Cloudflare scheduler and the Apps Script backends.
+      - '!cloudflare/**'
+      - '!apps-script/**'
   workflow_dispatch:
     inputs:
       force:
