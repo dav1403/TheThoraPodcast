@@ -49,7 +49,7 @@ FB_TOKEN         = os.environ.get("FB_ACCESS_TOKEN", "")
 IG_USER_ID       = os.environ.get("IG_USER_ID", "")
 ANTHROPIC_KEY    = os.environ.get("ANTHROPIC_API_KEY", "")
 MAKE_WEBHOOK_URL = os.environ.get("MAKE_WEBHOOK_URL", "")
-GRAPH_URL        = "https://graph.facebook.com/v19.0"
+GRAPH_URL        = "https://graph.facebook.com/v26.0"
 
 # Flag file read by the CI "Alert if Anthropic credits exhausted" step. Same
 # pattern as tag_episodes.py: the Python script only drops a flag, the workflow
