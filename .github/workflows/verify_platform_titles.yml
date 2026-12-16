@@ -9,9 +9,11 @@ name: Verify Platform Titles
 # On a mismatch it opens (or comments on) a single GitHub issue, which emails the
 # repo owner, and the run fails. On recovery the issue is auto-closed.
 #
-# Apple needs no credentials (public iTunes Lookup API). To also check Spotify,
-# add repo secrets SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET (see the script
-# header); without them Spotify is simply skipped.
+# Apple needs no credentials (public iTunes Lookup API). Spotify is checked with
+# the Web API (client credentials) using the repo secrets SPOTIFY_CLIENT_ID and
+# SPOTIFY_CLIENT_SECRET; without them Spotify is skipped with a note. Spotify
+# problems (network, 429, show not found) are logged as ::warning::, rejected
+# credentials fail the run.
 
 on:
   schedule:
@@ -65,7 +67,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           TITLE="🟠 Podcast titles out of sync (site vs platform)"
-          BODY=$(printf 'The weekly title check found %s title(s) that differ between the site feed and the platform (Apple).\n\nRe-push / refresh the feed on the affected show(s) so the platform re-ingests the corrected titles.\n\n%b\n\nRun: %s/%s/actions/runs/%s' \
+          BODY=$(printf 'The weekly title check found %s title(s) that differ between the site feed and the platform (Apple or Spotify).\n\nRe-push / refresh the feed on the affected show(s) so the platform re-ingests the corrected titles.\n\n%b\n\nRun: %s/%s/actions/runs/%s' \
             "${{ steps.check.outputs.count }}" "${{ steps.check.outputs.details }}" "${{ github.server_url }}" "${{ github.repository }}" "${{ github.run_id }}")
           EXISTING=$(gh issue list --state open --search "$TITLE in:title" --json number --jq '.[0].number')
           if [ -n "$EXISTING" ]; then
