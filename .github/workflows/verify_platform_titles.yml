@@ -65,10 +65,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          # Titles come from YouTube/platforms: pass them as env vars, never
+          # interpolate them into the shell script (backticks would execute).
+          MM_COUNT: ${{ steps.check.outputs.count }}
+          MM_DETAILS: ${{ steps.check.outputs.details }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           TITLE="🟠 Podcast titles out of sync (site vs platform)"
-          BODY=$(printf 'The weekly title check found %s title(s) that differ between the site feed and the platform (Apple or Spotify).\n\nRe-push / refresh the feed on the affected show(s) so the platform re-ingests the corrected titles.\n\n%b\n\nRun: %s/%s/actions/runs/%s' \
-            "${{ steps.check.outputs.count }}" "${{ steps.check.outputs.details }}" "${{ github.server_url }}" "${{ github.repository }}" "${{ github.run_id }}")
+          BODY=$(printf 'The weekly title check found %s title(s) that differ between the site feed and the platform (Apple or Spotify).\n\nRe-push / refresh the feed on the affected show(s) so the platform re-ingests the corrected titles.\n\n%s\n\nRun: %s' \
+            "$MM_COUNT" "$MM_DETAILS" "$RUN_URL")
           EXISTING=$(gh issue list --state open --search "$TITLE in:title" --json number --jq '.[0].number')
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --body "$BODY"

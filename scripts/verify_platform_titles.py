@@ -310,23 +310,35 @@ def _pub_date(entry: dict):
 
 
 def match_spotify_episode(sp: dict, entries: list[dict]) -> dict | None:
-    """Join one Spotify episode to a site entry: release date +-1 day, then the
-    closest duration (tolerance max(5 s, 3 %)). None if no safe join."""
+    """Join one Spotify episode to a site entry. Release date +-1 day, then:
+    1. a candidate whose normalized title equals the Spotify title wins (so two
+       episodes published the same day can never be cross-matched into a false
+       mismatch);
+    2. else the closest duration, tight tolerance max(2 s, 0.5 %) since Spotify
+       ingests the very same audio file. None if no safe (or an ambiguous) join."""
     from datetime import date
     try:
         d = date.fromisoformat(sp["release_date"])
     except ValueError:
         return None
-    cands = []
+    near = []
     for e in entries:
         ed = _pub_date(e)
-        if ed is None or abs((ed - d).days) > 1:
+        if ed is not None and abs((ed - d).days) <= 1:
+            near.append((abs((ed - d).days), e))
+    target = norm_title(sp["title"])
+    same = [e for _, e in near if norm_title(e["title"]) == target]
+    if same:
+        return same[0]
+    cands = []
+    for dd_days, e in near:
+        dur = float(e.get("duration_secs") or 0)
+        if not dur:
             continue
-        dd = abs(float(e.get("duration_secs") or 0) - sp["duration_secs"])
-        tol = max(5.0, 0.03 * sp["duration_secs"])
-        if (e.get("duration_secs") or 0) and dd > tol:
+        diff = abs(dur - sp["duration_secs"])
+        if diff > max(2.0, 0.005 * sp["duration_secs"]):
             continue
-        cands.append((abs((ed - d).days), dd, e))
+        cands.append((dd_days, diff, e))
     if not cands:
         return None
     cands.sort(key=lambda c: (c[0], c[1]))

@@ -155,3 +155,23 @@ def test_channel_empty_show_is_warning(monkeypatch, tmp_path):
     script(monkeypatch, [ok({"items": [], "next": None})])
     _, _, warn = v.check_channel_spotify(ch, "tok")
     assert warn and "no episodes" in warn
+
+
+def test_same_day_episodes_not_cross_matched(monkeypatch, tmp_path):
+    ch = _channel(tmp_path, monkeypatch, [
+        entry("a", "#5 - Premier", "2026-08-10T10:00:00+00:00", 1800),
+        entry("b", "#6 - Second", "2026-08-10T12:00:00+00:00", 1805),
+    ])
+    script(monkeypatch, [ok({"items": [
+        sp_item("#6 - Second", "2026-08-10", 1805000),
+        sp_item("#5 - Premier", "2026-08-10", 1800000),
+    ], "next": None})])
+    mm, st, warn = v.check_channel_spotify(ch, "tok")
+    assert mm == [] and st["compared"] == 2
+
+
+def test_duration_far_off_is_not_joined(monkeypatch, tmp_path):
+    ch = _channel(tmp_path, monkeypatch, [entry("a", "X", "2026-08-10T10:00:00+00:00", 1800)])
+    script(monkeypatch, [ok({"items": [sp_item("Y", "2026-08-10", 1830000)], "next": None})])
+    mm, st, _ = v.check_channel_spotify(ch, "tok")
+    assert mm == [] and st["unjoined"] == 1
