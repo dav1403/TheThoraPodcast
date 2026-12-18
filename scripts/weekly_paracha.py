@@ -43,7 +43,7 @@ import social_post as sp  # noqa: E402  (reading resolution + Hebcal + matching)
 import weekly_paracha_pages as pages  # noqa: E402
 from generate_channel_pages import ep_path, transcript_extract, url_slug  # noqa: E402
 from lang_detect import episode_lang  # noqa: E402
-from llm_util import first_text  # noqa: E402  (content[0] may be a ThinkingBlock)
+from llm_util import anthropic_client, first_text, ph_kwargs  # noqa: E402  (content[0] may be a ThinkingBlock)
 
 try:
     import anthropic as _anthropic
@@ -402,7 +402,7 @@ def generate_summary(label_fr: str, courses: list[dict], api_key: str | None) ->
     if not api_key or not _anthropic:
         print("  [summary] no ANTHROPIC_API_KEY / anthropic lib — deterministic fallback")
         return fallback_summary(label_fr, courses), "fallback"
-    client = _anthropic.Anthropic(api_key=api_key)
+    client = anthropic_client(_anthropic, api_key)
     try:
         msg = client.messages.create(
             model=SUMMARY_MODEL,
@@ -411,6 +411,7 @@ def generate_summary(label_fr: str, courses: list[dict], api_key: str | None) ->
             max_tokens=4096,
             messages=[{"role": "user", "content": build_prompt(label_fr, courses)}],
             extra_body={"output_config": {"effort": "low"}},
+            **ph_kwargs(client),
         )
     except Exception as exc:  # noqa: BLE001
         if sp._is_credit_error(exc):

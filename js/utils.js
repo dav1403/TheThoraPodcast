@@ -3,6 +3,17 @@
  * Requires `window.lang` ('fr' | 'he') to be set by the page before use.
  */
 
+// PostHog analytics — initialised once here because every page loads this file.
+// The site is plain static HTML (no bundler / env), so the public project token is
+// embedded; later code reaches the client through `window.posthog`.
+!function(t,e){var o,n,p,r;e.__SV||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}(p=t.createElement("script")).type="text/javascript",p.crossOrigin="anonymous",p.async=!0,p.src=s.api_host.replace(".i.posthog.com","-assets.i.posthog.com")+"/static/array.js",(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r);var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],u.toString=function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e},u.people.toString=function(){return u.toString(1)+".people (stub)"},o="init capture register register_once register_for_session unregister unregister_for_session getFeatureFlag getFeatureFlagPayload isFeatureEnabled reloadFeatureFlags updateEarlyAccessFeatureEnrollment getEarlyAccessFeatures on onFeatureFlags onSurveysLoaded onSessionId getSurveys getActiveMatchingSurveys renderSurvey canRenderSurvey canRenderSurveyAsync identify setPersonProperties group resetGroups setPersonPropertiesForFlags resetPersonPropertiesForFlags setGroupPropertiesForFlags resetGroupPropertiesForFlags reset get_distinct_id getGroups get_session_id get_session_replay_url alias set_config startSessionRecording stopSessionRecording sessionRecordingStarted captureException loadToolbar get_property getSessionProperty createPersonProfile opt_in_capturing opt_out_capturing has_opted_in_capturing has_opted_out_capturing clear_opt_in_out_capturing debug".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);
+posthog.init('phc_xtmFjZQLr4c2cAvhBod5TyrRKArVvSSxFFVZ5rdwVs8w', {
+  api_host: 'https://eu.i.posthog.com',
+  defaults: '2025-05-24',
+  // Global error tracking: hooks window.onerror and unhandledrejection.
+  capture_exceptions: true
+});
+
 function escapeHtml(s) {
   return String(s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -468,6 +479,7 @@ function _clT(k) {
 function setCourseLang(v) {
   if (v === window.TTPPrefs.courseLang()) return;
   window.TTPPrefs.set('courseLang', v);
+  try { if (window.posthog) posthog.capture('course_language_changed', { course_language: v }); } catch (_) {}
   location.reload();
 }
 
@@ -621,6 +633,7 @@ function _cpIcon()  { return '<svg viewBox="0 0 24 24" fill="none" stroke="curre
 // Fire a lightweight GA4 event if gtag is loaded (no-op otherwise).
 function _shareEvent(target, url) {
   try { if (typeof gtag === 'function') gtag('event', 'share_click', { method: target, item_id: url }); } catch (_) {}
+  try { if (window.posthog) posthog.capture('share_click', { method: target, item_url: url }); } catch (_) {}
 }
 
 // Small transient toast, self-contained (creates #ttp-toast if absent).
@@ -782,6 +795,7 @@ function favEpToggle(evt, el) {
   var meta = {};
   try { meta = JSON.parse(el.getAttribute('data-fav-meta') || '{}'); } catch (_) {}
   var nowFav = toggleFavoriteEpisode(id, meta);
+  try { if (window.posthog) posthog.capture('episode_favorite_toggled', { episode_id: id, favorited: nowFav, channel: (meta && meta.ch) || '' }); } catch (_) {}
   var label = nowFav ? _t3('Retirer des favoris', 'Remove from favorites', 'הסר מהמועדפים') : _t3('Ajouter aux favoris', 'Add to favorites', 'הוסף למועדפים');
   document.querySelectorAll('.fav-ep').forEach(function (s) {
     if (s.getAttribute('data-fav-ep') !== id) return;
@@ -862,6 +876,7 @@ function favStarToggle(evt, el) {
   if (evt) { evt.preventDefault(); evt.stopPropagation(); }
   var slug = el.getAttribute('data-fav-slug');
   var nowFav = toggleFavoriteRav(slug);
+  try { if (window.posthog) posthog.capture('rav_favorite_toggled', { rav: slug, favorited: nowFav }); } catch (_) {}
   var label = nowFav ? 'Retirer des favoris' : 'Ajouter aux favoris';
   document.querySelectorAll('.fav-star').forEach(function(s) {
     if (s.getAttribute('data-fav-slug') !== slug) return;
@@ -1556,6 +1571,7 @@ window.TTPPlayer = (function () {
     try {
       if (typeof gtag === 'function') gtag('event', name, { rav: info.rav, ep_title: info.ep_title });
     } catch (_) {}
+    try { if (window.posthog) posthog.capture(name, { rav: info.rav, ep_title: info.ep_title }); } catch (_) {}
   }
   function _gaPlay(audio) {
     var info = _gaInfo(audio);

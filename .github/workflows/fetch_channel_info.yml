@@ -41,7 +41,7 @@ jobs:
         with:
           python-version: '3.11'
 
-      - run: pip install requests anthropic boto3
+      - run: pip install requests anthropic 'posthog>=8,<9' boto3
 
       - name: Take the state lease (waits for a running pipeline)
         id: lease
