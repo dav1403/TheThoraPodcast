@@ -937,6 +937,14 @@ def build_rss_feed(channel_cfg: dict, channel_info: dict, entries: list[dict], f
         artwork_url = BASE_URL + f"artwork/{channel_cfg['slug']}.png"
         fg.podcast.itunes_image(artwork_url)
 
+    # channels.json "syndication": false -> the rights holder wants the show off
+    # the podcast platforms: serve a valid but EMPTY feed flagged itunes:block.
+    # The file itself stays (the deploy guards count feeds/*.xml) and the site
+    # and the app are unaffected: they read feeds/<slug>.entries.json.
+    if channel_cfg.get("syndication", True) is False:
+        fg.podcast.itunes_block(True)
+        entries = []
+
     for entry in sorted(entries, key=lambda e: e["published"], reverse=True):
         fe = fg.add_entry()
         fe.id(entry["video_id"])

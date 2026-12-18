@@ -1086,7 +1086,8 @@ def render_page(ch: dict, entries: list, all_channels: list,
             )
     if not ch.get("speaker"):
         rss_url = ch.get("rss_url") or f"{BASE_URL}/feeds/{slug}.xml"
-        btns.append(f'<a class="platform-btn btn-rss" href="{esc(rss_url)}" target="_blank" rel="noopener">RSS</a>')
+        if ch.get("syndication", True) is not False:
+            btns.append(f'<a class="platform-btn btn-rss" href="{esc(rss_url)}" target="_blank" rel="noopener">RSS</a>')
         btns.append(f'<button class="platform-btn btn-embed" onclick="openEmbedModal()">⊞ Intégrer</button>')
     platform_html = "\n        ".join(btns)
 
@@ -1167,7 +1168,7 @@ def render_page(ch: dict, entries: list, all_channels: list,
         # file, which is why the RSS/embed buttons are already hidden for them above.
         # Emitting webFeed unconditionally leaked that 404 URL into the structured
         # data of all 15 speaker pages, where aggregators and crawlers do follow it.
-        **({} if ch.get("speaker") else {"webFeed": f"{BASE_URL}/feeds/{slug}.xml"}),
+        **({} if ch.get("speaker") or ch.get("syndication", True) is False else {"webFeed": f"{BASE_URL}/feeds/{slug}.xml"}),
         # Same story as webFeed above: artwork/<slug>.png only exists for real
         # channels, so the 15 speaker pages were declaring a 404 image in their
         # structured data (artwork/thumb/<speaker>.webp does not exist either).

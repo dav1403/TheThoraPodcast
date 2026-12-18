@@ -99,7 +99,11 @@ jobs:
                       xml_raw = fetch(f"/feeds/{slug}.xml").read()
                   root = ET.fromstring(xml_raw)
                   items = root.findall(".//item")
-                  if not items:
+                  if c.get("syndication", True) is False:
+                      # Withdrawn from the platforms on purpose: must stay empty.
+                      if items:
+                          fails.append(f"{slug}: syndication is off but the feed has {len(items)} items")
+                  elif not items:
                       fails.append(f"{slug}: feed has no <item>")
                   else:
                       enc = items[0].find("enclosure")
