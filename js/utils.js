@@ -3,6 +3,31 @@
  * Requires `window.lang` ('fr' | 'he') to be set by the page before use.
  */
 
+// Several pages (index, derniers-cours, rabbins, generated channel pages) declare
+// the UI language with a top-level `let lang`, which does NOT create `window.lang`.
+// Every helper below reads `window.lang`, so on those pages the injected menu labels,
+// dates, durations and player strings stayed in French in EN/HE. Pages that set
+// `window.lang` / `var lang` themselves are untouched (property already defined).
+if (typeof window.lang === 'undefined') {
+  try { window.lang = localStorage.getItem('lang') || 'fr'; } catch (e) { window.lang = 'fr'; }
+}
+
+// Titles/descriptions are content in the channel's own language (mostly French) shown
+// inside an RTL page in Hebrew: with the page's RTL base direction the punctuation
+// jumps to the wrong end ("...ARRIVER" for "ARRIVER...") and wrapped lines reorder.
+// `plaintext` resolves the direction of each text from its own first strong character.
+(function () {
+  function inject() {
+    if (document.getElementById('ttp-bidi-css')) return;
+    var s = document.createElement('style');
+    s.id = 'ttp-bidi-css';
+    s.textContent = '.ep-title,.hero-title,.recent-card-title,.ep-channel-name,.ep-desc,' +
+      '#player-title,#player-channel{unicode-bidi:plaintext}';
+    document.head.appendChild(s);
+  }
+  if (document.head) inject(); else document.addEventListener('DOMContentLoaded', inject);
+})();
+
 function escapeHtml(s) {
   return String(s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -34,7 +59,7 @@ function formatDuration(secs) {
   var h = Math.floor(secs / 3600);
   var m = Math.floor((secs % 3600) / 60);
   if (h > 0) return h + 'h' + (m > 0 ? String(m).padStart(2, '0') : '');
-  return m + ' min';
+  return m + (window.lang === 'he' ? ' דק׳' : ' min');
 }
 
 function playIcon() {
@@ -50,6 +75,53 @@ function shareIcon() {
     + '<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>'
     + '<polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>';
 }
+
+// Duration filter labels: the buttons are hard-coded French in index/derniers-cours
+// and in the generated channel pages. In Hebrew, "< 5 min" also renders mirrored
+// ("min 5 >") inside an RTL row, so use words instead of comparison signs.
+function _translateDurButtons() {
+  if (window.lang !== 'he' && window.lang !== 'en') return;
+  var L = window.lang === 'he'
+    ? { all: 'הכול', short: 'עד 5 דק׳', medium: '5–20 דק׳', long: 'מעל 20 דק׳' }
+    : { all: 'All', short: '< 5 min', medium: '5–20 min', long: '> 20 min' };
+  document.querySelectorAll('.dur-btn[data-dur]').forEach(function (b) {
+    var t = L[b.getAttribute('data-dur')];
+    if (t) b.textContent = t;
+  });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _translateDurButtons);
+else _translateDurButtons();
+
+// Channel pages are generated with French row labels baked in ("Écouter", "Partager",
+// "17 décembre 2026 - 35 min", "⊞ Intégrer"). Until the generator emits translated
+// markup, relabel them at load for EN/HE. Idempotent: only touches the French originals.
+function _translateGeneratedRows() {
+  var l = window.lang;
+  if (l !== 'he' && l !== 'en') return;
+  var T = l === 'he'
+    ? { listen: 'האזן', share: 'שתף', embed: 'הטמעה', min: ' דק׳' }
+    : { listen: 'Listen', share: 'Share', embed: 'Embed', min: ' min' };
+  function relabel(el, fr, to) {
+    for (var n = el.lastChild; n; n = n.previousSibling) {
+      if (n.nodeType === 3 && n.nodeValue.trim() === fr) { n.nodeValue = ' ' + to; return; }
+    }
+  }
+  document.querySelectorAll('.episode .play-btn').forEach(function (b) { relabel(b, 'Écouter', T.listen); });
+  document.querySelectorAll('.episode .share-btn').forEach(function (b) { relabel(b, 'Partager', T.share); });
+  document.querySelectorAll('.btn-embed').forEach(function (b) {
+    if (b.textContent.trim() === '⊞ Intégrer') b.textContent = '⊞ ' + T.embed;
+  });
+  var frMonth = /(janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)/;
+  document.querySelectorAll('time.ep-date[datetime]').forEach(function (el) {
+    var txt = el.textContent;
+    if (!frMonth.test(txt)) return;
+    var i = txt.lastIndexOf(' - ');
+    var dur = i >= 0 ? txt.slice(i + 3).replace(/ min$/, T.min) : '';
+    el.textContent = formatDate(el.getAttribute('datetime')) + (dur ? ' - ' + dur : '');
+  });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _translateGeneratedRows);
+else _translateGeneratedRows();
 
 // Duration filter — shared by all static pages
 var _activeDur = 'all';
