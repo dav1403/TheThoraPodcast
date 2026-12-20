@@ -395,7 +395,9 @@ def main() -> int:
         return 2
 
     channels = json.loads(CHANNELS_FILE.read_text(encoding="utf-8"))
-    enabled = [c for c in channels if c.get("enabled")]
+    # "syndication": false -> we feed no platform; any link is the official show of
+    # the rights holder, whose titles are not ours to compare.
+    enabled = [c for c in channels if c.get("enabled") and c.get("syndication", True) is not False]
 
     all_mismatches: list[dict] = []
     skipped: list[str] = []
