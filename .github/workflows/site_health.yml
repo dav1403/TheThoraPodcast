@@ -33,16 +33,28 @@ jobs:
           UA = {"User-Agent": "ttp-health-check"}
           fails = []
 
+          def open_retry(req, waits=(5, 10, 20)):
+              # A lone 5xx/429/timeout (CDN redeploying) is not an outage: 4 tries before failing.
+              for wait in (*waits, None):
+                  try:
+                      return urllib.request.urlopen(req, timeout=20)
+                  except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                      code = getattr(e, "code", None)
+                      permanent = code is not None and code != 429 and code < 500
+                      if permanent or wait is None:
+                          raise
+                      print(f"retry in {wait}s: {req.full_url} -> {e}")
+                      time.sleep(wait)
+
           def head_ok(url):
               # Range GET (R2/S3 always supports it; some CDNs reject bare HEAD).
               req = urllib.request.Request(url, headers={**UA, "Range": "bytes=0-0"})
-              return urllib.request.urlopen(req, timeout=20).status in (200, 206)
+              return open_retry(req).status in (200, 206)
 
           def fetch(path):
               # percent-encode non-ASCII (Hebrew slugs); cache-bust to hit fresh CDN content
               url = f"{BASE}{quote(path, safe='/-._~')}?_={int(time.time()*1000)}"
-              req = urllib.request.Request(url, headers=UA)
-              return urllib.request.urlopen(req, timeout=20)
+              return open_retry(urllib.request.Request(url, headers=UA))
 
           # 1. Homepage reachable
           try:
@@ -93,8 +105,7 @@ jobs:
               feed_url = c.get("rss_url")
               try:
                   if feed_url:
-                      xml_raw = urllib.request.urlopen(
-                          urllib.request.Request(feed_url, headers=UA), timeout=20).read()
+                      xml_raw = open_retry(urllib.request.Request(feed_url, headers=UA)).read()
                   else:
                       xml_raw = fetch(f"/feeds/{slug}.xml").read()
                   root = ET.fromstring(xml_raw)
