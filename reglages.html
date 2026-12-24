@@ -249,6 +249,12 @@
     <div class="set-row" id="set-speed" role="group" aria-label="Vitesse de lecture"></div>
   </section>
 
+  <section class="set-card">
+    <div class="set-title" data-i18n="autoplay_title">Lecture automatique du cours suivant</div>
+    <div class="set-desc" data-i18n="autoplay_desc">À la fin d’un cours, le suivant de la liste démarre tout seul.</div>
+    <div class="set-row" id="set-autoplay" role="group" aria-label="Lecture automatique du cours suivant"></div>
+  </section>
+
   <p class="set-note" data-i18n="note">Aucune donnée n’est envoyée : tout reste dans le navigateur de cet appareil.</p>
 </main>
 
@@ -273,6 +279,9 @@
       theme_auto:'Automatique', theme_light:'Clair', theme_dark:'Sombre',
       speed_title:'Vitesse de lecture',
       speed_desc:'La vitesse appliquée à tous les cours, comme le bouton du lecteur.',
+      autoplay_title:'Lecture automatique du cours suivant',
+      autoplay_desc:'À la fin d’un cours, le suivant de la liste démarre tout seul.',
+      autoplay_on:'Activée', autoplay_off:'Désactivée',
     },
     en: {
       nav_home:'Home', nav_rabbis:'Rabbis', nav_last_classes:'Latest classes',
@@ -291,6 +300,9 @@
       theme_auto:'Automatic', theme_light:'Light', theme_dark:'Dark',
       speed_title:'Playback speed',
       speed_desc:'The speed used for every class, same as the player button.',
+      autoplay_title:'Autoplay next course',
+      autoplay_desc:'When a class ends, the next one in the list starts by itself.',
+      autoplay_on:'On', autoplay_off:'Off',
     },
     he: {
       nav_home:'ראשי', nav_rabbis:'הרבנים', nav_last_classes:'שיעורים אחרונים',
@@ -309,6 +321,9 @@
       theme_auto:'אוטומטי', theme_light:'בהיר', theme_dark:'כהה',
       speed_title:'מהירות השמעה',
       speed_desc:'המהירות שחלה על כל השיעורים, כמו כפתור הנגן.',
+      autoplay_title:'ניגון אוטומטי של השיעור הבא',
+      autoplay_desc:'בסוף שיעור, השיעור הבא ברשימה מתחיל מעצמו.',
+      autoplay_on:'פעיל', autoplay_off:'כבוי',
     },
   };
   function t(k) { return (I18N[lang]||{})[k] || I18N.fr[k] || k; }
@@ -403,6 +418,19 @@
     );
   }
   renderSpeed();
+
+  // Autoplay next class: TTPPrefs `autoplayNext`, read by TTPAutoplayNext when a
+  // class ends.
+  function renderAutoplay() {
+    renderOptions(
+      document.getElementById('set-autoplay'),
+      ['on', 'off'],
+      function (v) { return t('autoplay_' + v); },
+      window.TTPPrefs.autoplayNext(),
+      function (v) { window.TTPPrefs.set('autoplayNext', v); renderAutoplay(); }
+    );
+  }
+  renderAutoplay();
 </script>
 <script>if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js');</script>
 </body>

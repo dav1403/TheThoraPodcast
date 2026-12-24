@@ -215,6 +215,8 @@ function _t3(fr, en, he) { return window.lang === 'he' ? he : (window.lang === '
 //                      the OS (prefers-color-scheme). Read BEFORE first paint by
 //                      the inline <head> script of the theme-ready pages, which
 //                      sets <html data-theme>; TTPTheme below keeps it live.
+//   ttp_autoplay_next — play the next class of the list when one ends
+//                      ('on' | 'off', see TTPAutoplayNext below)
 // The two are deliberately independent: an Israeli may read the site in Hebrew
 // and still want the French shiurim, and a French speaker may keep the site in
 // French while listening only to Hebrew classes.
@@ -223,6 +225,7 @@ window.TTPPrefs = (function () {
     lang:            { key: 'lang',            values: ['fr', 'en', 'he'],  def: 'fr'  },
     courseLang:      { key: 'ttp_course_lang', values: ['all', 'fr', 'he'], def: 'all' },
     theme:           { key: 'ttp_theme',       values: ['auto', 'light', 'dark'], def: 'auto' },
+    autoplayNext:    { key: 'ttp_autoplay_next', values: ['on', 'off'], def: 'on' },
   };
   var listeners = {};
 
@@ -247,6 +250,7 @@ window.TTPPrefs = (function () {
     uiLang:     function () { return read('lang'); },
     courseLang: function () { return read('courseLang'); },   // 'all' | 'fr' | 'he'
     theme:      function () { return read('theme'); },        // 'auto' | 'light' | 'dark'
+    autoplayNext: function () { return read('autoplayNext'); },  // 'on' | 'off'
   };
 })();
 
@@ -1942,6 +1946,109 @@ window.TTPPlayer = (function () {
     meta: function () { return meta; },
     isPlaying: function () { return !!(cur && !cur.paused && !cur.ended); }
   };
+})();
+
+// ─── Autoplay next class ─────────────────────────────────────────────────────
+// SINGLE implementation for every page: remember which list button started the
+// sound; when that sound ends, click the next visible button of the same list,
+// so the page's own handler loads it and marks it exactly like a user tap.
+// Nothing to wire per page. A new kind of play button only needs a line in
+// FAMILIES. No list (restored bar, main player of an episode page) = no chain.
+window.TTPAutoplayNext = (function () {
+  // One family = one list. `attrs` identify a class inside it (two buttons with
+  // the same key, e.g. the home hero, are the same class).
+  var FAMILIES = [
+    { sel: '.play-btn', attrs: ['data-ep-id', 'data-audio', 'data-url', 'data-gidx'] },
+    { sel: '.wk-play', attrs: ['data-i'] },
+    { sel: '[data-play], .recent-card[data-idx]', attrs: ['data-play', 'data-idx'] },
+    { sel: '[data-splay]', attrs: ['data-splay'] },
+    { sel: '.recent-card[data-fidx]', attrs: ['data-fidx'] }
+  ];
+  var pending = null;   // button just clicked, waiting for its sound to start
+  var chain = null;     // { fam, key, audio, src } of the sound started from a list
+
+  function keyOf(fam, el) {
+    for (var i = 0; i < fam.attrs.length; i++) {
+      var v = el.getAttribute(fam.attrs[i]);
+      if (v !== null) return v;
+    }
+    return null;
+  }
+
+  // Filtered out (duration, course language, closed panel). A class merely
+  // folded behind "show more" (.ep-extra) still belongs to the list.
+  function isHidden(el) {
+    for (var n = el; n && n !== document.body; n = n.parentElement) {
+      if (n.hidden) return true;
+      if (!n.classList.contains('ep-extra') && getComputedStyle(n).display === 'none') return true;
+    }
+    return false;
+  }
+
+  function nextButton(fam, key) {
+    var seen = {}, passed = false;
+    var els = document.querySelectorAll(fam.sel);
+    for (var i = 0; i < els.length; i++) {
+      var k = keyOf(fam, els[i]);
+      if (k === null || seen[k]) continue;
+      seen[k] = true;
+      if (k === key) passed = true;
+      else if (passed && !isHidden(els[i])) return els[i];
+    }
+    // `null` = end of the rendered list, `false` = the list itself is gone.
+    return passed ? null : false;
+  }
+
+  function playNext(from) {
+    var btn = nextButton(from.fam, from.key);
+    if (btn === null) {
+      var more = document.querySelector('.load-more-btn');   // paginated list
+      if (more) { more.click(); btn = nextButton(from.fam, from.key); }
+    }
+    if (!btn) return;
+    var folded = btn.closest('.ep-extra');
+    if (folded && getComputedStyle(folded).display === 'none') {
+      var list = folded.parentElement;
+      var unfold = list && list.parentElement && list.parentElement.querySelector('.show-more-btn');
+      if (unfold) unfold.click();
+    }
+    // A browser may refuse play() in a background tab: the page or bar then
+    // simply stays paused. Only 'ended' chains, so this can never loop.
+    btn.click();
+  }
+
+  // Capture phase: runs before the page's own click handler.
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest || t.closest('a')) return;
+    for (var i = 0; i < FAMILIES.length; i++) {
+      var el = t.closest(FAMILIES[i].sel);
+      if (el) {
+        var key = keyOf(FAMILIES[i], el);
+        if (key !== null) pending = { fam: FAMILIES[i], key: key, at: Date.now() };
+        return;
+      }
+    }
+  }, true);
+
+  // Media events do not bubble, but the capture phase sees every <audio>.
+  document.addEventListener('play', function (e) {
+    if (!pending || Date.now() - pending.at > 2000) return;
+    var a = e.target;
+    chain = { fam: pending.fam, key: pending.key, audio: a, src: a.currentSrc || a.src };
+    pending = null;
+  }, true);
+
+  document.addEventListener('ended', function (e) {
+    var a = e.target, c = chain;
+    if (!c || c.audio !== a || c.src !== (a.currentSrc || a.src)) return;
+    if (window.TTPPrefs.autoplayNext() !== 'on') return;
+    // After every 'ended' listener: they clear the button state, the resume
+    // position and send GA4 for the class that just finished.
+    setTimeout(function () { if (chain === c && a.ended) playNext(c); }, 0);
+  }, true);
+
+  return { playNext: playNext };
 })();
 
 (function initTTPPlayer() {
