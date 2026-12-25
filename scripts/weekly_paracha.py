@@ -42,6 +42,7 @@ import requests  # noqa: E402
 import social_post as sp  # noqa: E402  (reading resolution + Hebcal + matching)
 import weekly_paracha_pages as pages  # noqa: E402
 from generate_channel_pages import ep_path, transcript_extract, url_slug  # noqa: E402
+from feeds_util import plain_text  # noqa: E402
 from lang_detect import episode_lang  # noqa: E402
 from llm_util import first_text  # noqa: E402  (content[0] may be a ThinkingBlock)
 
@@ -438,7 +439,7 @@ def course_record(c: dict) -> dict:
     artwork = "" if ch.get("speaker") else f"{SITE_URL}/artwork/{ch['slug']}.png"
     return {
         "video_id": ep["video_id"],
-        "title": ep["title"].strip(),
+        "title": plain_text(ep["title"]).strip(),
         "rav": c["rav"],
         "rav_url": f"{SITE_URL}/{url_slug(c['rav_slug'])}.html",
         "channel": ch["slug"],

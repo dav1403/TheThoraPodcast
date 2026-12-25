@@ -123,3 +123,45 @@ def test_url_slug_and_redirect_stub(gen, tmp_path, monkeypatch):
     # No stub when the slug is already lowercase.
     gen.write_redirect_stub("already-low", "already-low")
     assert not (tmp_path / "already-low.html").exists()
+
+
+# ── HTML entities stored in titles (old ingestions) ──────────────────────────
+
+_ENTITY_EP = {
+    "video_id": "vid_entity",
+    "title": "Qu&#39;est ce que &quot;Emouna&quot; &lt;script&gt;",
+    "description": "L&#39;essentiel",
+    "published": "2024-06-26T19:26:36+00:00",
+    "audio_url": "https://example.org/a.mp3",
+    "thumbnail": "https://example.org/t.jpg",
+}
+
+
+def test_stored_entities_are_decoded_once_then_escaped(gen, channels):
+    ch = [c for c in channels if c.get("enabled")][0]
+    other = dict(_ENTITY_EP, video_id="vid_other", published="2024-06-20T10:00:00+00:00")
+    entries = [_ENTITY_EP, other]
+    pages = [
+        gen.render_page(ch, entries, [ch], 1, 1, 1),
+        gen.render_episode_page(_ENTITY_EP, ch, entries, [ch]),
+    ]
+    for page in pages:
+        assert "&amp;#39;" not in page and "&amp;quot;" not in page and "&amp;lt;" not in page
+        assert 'data-title="Qu&#x27;est ce que &quot;Emouna&quot; &lt;script&gt;"' in page
+        assert "&quot; <script>" not in page
+
+
+def test_stored_entities_do_not_move_the_episode_url(gen):
+    # The file name is derived from the STORED title: published URLs must not change.
+    assert gen.ep_filename(_ENTITY_EP) == "qu-39-est-ce-que-quot-emouna-quot-lt-script-gt-2024-06-26.html"
+
+
+def test_decoded_title_cannot_close_the_json_ld_block(gen, channels):
+    ch = [c for c in channels if c.get("enabled")][0]
+    ep = dict(_ENTITY_EP, title="A &lt;/script&gt;&lt;b&gt; B")
+    for page in (
+        gen.render_page(ch, [ep], [ch], 1, 1, 1),
+        gen.render_episode_page(ep, ch, [ep], [ch]),
+    ):
+        assert "A </script>" not in page
+        assert "A \\u003c/script>\\u003cb> B" in page

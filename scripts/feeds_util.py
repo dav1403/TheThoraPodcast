@@ -14,6 +14,7 @@ per-episode work (AI tagging, R2 repair, duration lookups) must skip them: it
 would be paid for twice, and anything written there is overwritten on the next
 generator run. Use channel_entry_files() instead of globbing directly.
 """
+import html
 import json
 import re
 import uuid
@@ -21,6 +22,18 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 SPEAKERS_FILE = "speakers.json"
+
+
+def plain_text(value: str | None) -> str:
+    """Decode the HTML entities some stored titles / descriptions still carry.
+
+    Old ingestions kept YouTube's `&#39;` / `&quot;` in entries.json, and every
+    output escapes again, so visitors read the entity. Decode ONCE, at output
+    time only, and always escape the result afterwards. File names, URLs and
+    guids are still derived from the stored value: never feed this to
+    slugify() / ep_path().
+    """
+    return html.unescape(value or "")
 
 # Podcasting 2.0 namespace, declared on <rss> so <podcast:guid> resolves.
 PODCAST_NS = "https://podcastindex.org/namespace/1.0"
