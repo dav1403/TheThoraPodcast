@@ -179,7 +179,7 @@ def render_breadcrumb_jsonld(levels: list[dict]) -> str:
             {"@type": "ListItem", "position": i + 1, "name": lv["name"], "item": lv["url"]}
             for i, lv in enumerate(levels)
         ],
-    }, ensure_ascii=False, indent=2)
+    }, ensure_ascii=False, indent=2).replace("<", "\\u003c")
 
 
 def slugify(title: str, max_len: int = 70) -> str:
@@ -238,7 +238,7 @@ def write_episode_alias_stubs(ch_dir: Path, ch_slug: str, entries: list[dict]) -
 def js_str(s) -> str:
     """A safe JS string literal (also escapes `<` so `</script>` can never end
     the inline block)."""
-    return json.dumps("" if s is None else str(s), ensure_ascii=False).replace("<", "\u003c")
+    return json.dumps("" if s is None else str(s), ensure_ascii=False).replace("<", "\\u003c")
 
 
 def esc(s):
@@ -1187,7 +1187,7 @@ def render_page(ch: dict, entries: list, all_channels: list,
         "publisher": SITE_PUBLISHER,
         "episode": ep_schema,
     }
-    schema_json = json.dumps(schema, ensure_ascii=False, indent=2)
+    schema_json = json.dumps(schema, ensure_ascii=False, indent=2).replace("<", "\\u003c")
 
     # Third occurrence of the same family as webFeed and the JSON-LD `image`
     # above, and the only one a human actually sees: og:image / twitter:image
@@ -1713,7 +1713,7 @@ def render_episode_page(ep: dict, ch: dict, all_entries: list, all_channels: lis
         if seo_abstract:
             schema["abstract"] = seo_abstract
         schema["wordCount"] = len(transcript.split())
-    schema_json = json.dumps(schema, ensure_ascii=False, indent=2)
+    schema_json = json.dumps(schema, ensure_ascii=False, indent=2).replace("<", "\\u003c")
 
     transcript_block = ""
     if transcript:

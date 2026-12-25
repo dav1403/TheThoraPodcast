@@ -154,3 +154,14 @@ def test_stored_entities_are_decoded_once_then_escaped(gen, channels):
 def test_stored_entities_do_not_move_the_episode_url(gen):
     # The file name is derived from the STORED title: published URLs must not change.
     assert gen.ep_filename(_ENTITY_EP) == "qu-39-est-ce-que-quot-emouna-quot-lt-script-gt-2024-06-26.html"
+
+
+def test_decoded_title_cannot_close_the_json_ld_block(gen, channels):
+    ch = [c for c in channels if c.get("enabled")][0]
+    ep = dict(_ENTITY_EP, title="A &lt;/script&gt;&lt;b&gt; B")
+    for page in (
+        gen.render_page(ch, [ep], [ch], 1, 1, 1),
+        gen.render_episode_page(ep, ch, [ep], [ch]),
+    ):
+        assert "A </script>" not in page
+        assert "A \\u003c/script>\\u003cb> B" in page
