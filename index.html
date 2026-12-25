@@ -1029,7 +1029,7 @@
     // idx 0 is featured in the hero above — start the carousel at 1 (data-idx
     // stays the true recents[] index so playback loads the right episode).
     const cards = recents.slice(1).map((ep, i) => `
-      <div class="recent-card" data-ep-dur="${ep.duration_secs || 0}" data-idx="${i + 1}">
+      <div class="recent-card" data-ep-dur="${ep.duration_secs || 0}" data-ep-id="${escapeHtml(ep.video_id || '')}" data-idx="${i + 1}">
         <img ${imgChain([ep.thumbnail, artThumb(ep.slug), artFull(ep.slug)])} alt=""
              loading="lazy">
         <div class="recent-card-body">
@@ -1066,7 +1066,7 @@
       .slice(0, MYFEED_MAX);
     if (!myFeed.length) return null;
     const cards = myFeed.map((ep, i) => `
-      <div class="recent-card" data-ep-dur="${ep.duration_secs || 0}" data-fidx="${i}">
+      <div class="recent-card" data-ep-dur="${ep.duration_secs || 0}" data-ep-id="${escapeHtml(ep.video_id || '')}" data-fidx="${i}">
         <img ${imgChain([ep.thumbnail, artThumb(ep.slug), artFull(ep.slug)])} alt=""
              loading="lazy">
         <div class="recent-card-body">
@@ -1451,7 +1451,7 @@
     const desc = sp.description
       ? `<div class="spot-desc">${escapeHtml(sp.description)}</div>` : '';
     const cards = sp.episodes.map((ep, i) => `
-      <div class="recent-card" data-splay="${i}" data-ep-dur="${ep.duration_secs || 0}">
+      <div class="recent-card" data-splay="${i}" data-ep-id="${escapeHtml(ep.video_id || '')}" data-ep-dur="${ep.duration_secs || 0}">
         <img ${imgChain([ep.thumbnail, ...artFallbacks])} alt="" loading="lazy">
         <div class="recent-card-body">
           <div class="recent-card-ch">${escapeHtml(sp.name)}</div>

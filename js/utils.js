@@ -28,7 +28,26 @@ if (typeof window.lang === 'undefined') {
   if (document.head) inject(); else document.addEventListener('DOMContentLoaded', inject);
 })();
 
+// Old ingestions stored YouTube entities in titles/descriptions (&#39;, &quot;).
+// Stored values are kept as is (URLs and file names derive from them), so they are
+// decoded once at display time. Only `;`-terminated entities: URLs stay intact.
+var _entityBox = null;
+function decodeEntities(s) {
+  s = String(s == null ? '' : s);
+  if (s.indexOf('&') === -1) return s;
+  return s.replace(/&(#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);/gi, function (m) {
+    _entityBox = _entityBox || document.createElement('textarea');
+    _entityBox.innerHTML = m;
+    return _entityBox.value;
+  });
+}
+
 function escapeHtml(s) {
+  return _escapeRaw(decodeEntities(s));
+}
+
+// No entity decoding: for JSON embedded in an attribute.
+function _escapeRaw(s) {
   return String(s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -181,7 +200,8 @@ function buildCarousel(label, items) {
     var href = isChannel ? (escapeHtml(ch.slug) + '.html') : escapeHtml(ep.url || epUrl(ep, ch.slug));
     var img  = (ep && ep.thumbnail) ? escapeHtml(ep.thumbnail) : ('artwork/' + escapeHtml(ch.slug) + '.png');
     var title = escapeHtml(isChannel ? (ch.name || ch.slug) : ep.title);
-    return '<div class="carousel-card' + (isChannel ? ' is-channel' : '') + '" data-slug="' + escapeHtml(ch.slug) + '">' +
+    return '<div class="carousel-card' + (isChannel ? ' is-channel' : '') + '" data-slug="' + escapeHtml(ch.slug) + '"' +
+        (ep && ep.video_id ? ' data-ep-id="' + escapeHtml(ep.video_id) + '"' : '') + '>' +
         '<a href="' + href + '"><img src="' + img + '" alt="" loading="lazy" onerror="this.src=\'artwork/' + escapeHtml(ch.slug) + '.png\'"></a>' +
         '<div class="carousel-card-body">' +
           (isChannel ? '' : '<div class="carousel-card-ch">' + escapeHtml(ch.name || '') + '</div>') +
@@ -844,7 +864,8 @@ function favEpStarHtml(id, meta, variant) {
   _injectFavCSS();
   var fav = isFavoriteEpisode(id);
   var label = fav ? _t3('Retirer des favoris', 'Remove from favorites', 'הסר מהמועדפים') : _t3('Ajouter aux favoris', 'Add to favorites', 'הוסף למועדפים');
-  var m = escapeHtml(JSON.stringify(meta || {}));
+  var m = _escapeRaw(JSON.stringify(meta && meta.title
+    ? Object.assign({}, meta, { title: decodeEntities(meta.title) }) : (meta || {})));
   return '<span class="fav-star fav-ep' + (variant ? ' ' + variant : '') + (fav ? ' is-fav' : '') +
     '" role="button" tabindex="0" aria-pressed="' + fav + '" aria-label="' + label +
     '" title="' + label + '" data-fav-ep="' + escapeHtml(id) + '" data-fav-meta="' + m +
@@ -1824,7 +1845,7 @@ window.TTPPlayer = (function () {
     if (!rec || !rec.src || !rec.id) return;
     if (!rec.t || (Date.now() - rec.t) > TTP_NOW_MAX_AGE) { _clearNow(); return; }
     if (cur && (cur.src || cur.currentSrc)) return;   // the page already loaded something
-    meta = { id: rec.id, title: rec.title, channel: rec.ch, art: rec.art, src: rec.src };
+    meta = _cleanMeta({ id: rec.id, title: rec.title, channel: rec.ch, art: rec.art, src: rec.src });
     restoredPos = rec.pos || 0;
     _paint();
     cur.preload = 'none';         // restoring costs no request until the user hits play
@@ -1832,6 +1853,13 @@ window.TTPPlayer = (function () {
     show();
     _renderPlay();
     _renderTime();
+  }
+
+  function _cleanMeta(m) {
+    var c = Object.assign({}, m || {});
+    if (c.title) c.title = decodeEntities(c.title);
+    if (c.channel) c.channel = decodeEntities(c.channel);
+    return c;
   }
 
   function _paint() {
@@ -1892,7 +1920,7 @@ window.TTPPlayer = (function () {
     ensure();
     var own = document.getElementById('player-audio');
     bind(own);
-    meta = m || {};
+    meta = _cleanMeta(m);
     restoredPos = 0;
     _paint();
     if (meta.src && own.src !== meta.src) {
@@ -1915,7 +1943,7 @@ window.TTPPlayer = (function () {
   function attach(audioEl, m) {
     ensure();
     bind(audioEl);
-    meta = m || {};
+    meta = _cleanMeta(m);
     restoredPos = 0;
     _paint();
     // Attached from the page's own 'play' handler (resume banner, keyboard):
@@ -1979,7 +2007,7 @@ window.TTPAutoplayNext = (function () {
   // folded behind "show more" (.ep-extra) still belongs to the list.
   function isHidden(el) {
     for (var n = el; n && n !== document.body; n = n.parentElement) {
-      if (n.hidden) return true;
+      if (n.hidden || n.classList.contains('ttp-heard-hidden')) return true;
       if (!n.classList.contains('ep-extra') && getComputedStyle(n).display === 'none') return true;
     }
     return false;
@@ -2049,6 +2077,307 @@ window.TTPAutoplayNext = (function () {
   }, true);
 
   return { playNext: playNext };
+})();
+
+// ─── Listened classes ("✓ Écouté", "Reste à écouter") ────────────────────────
+// SINGLE implementation for every page. A class counts as listened at 90 % or
+// when it ends. `ttp_listened` = { key: timestamp }; one class is written under
+// every key a list may know it by: video id, audio file (`a:`), episode page
+// (`u:`). Rows are found in the DOM, so pages have nothing to wire.
+// The filter uses its own class (not `hidden`), so it combines with the duration
+// and course-language filters, and TTPAutoplayNext skips what it hides.
+window.TTPListened = (function () {
+  var KEY = 'ttp_listened', FILTER_KEY = 'ttp_filter_unheard', DONE = 0.9;
+  var ITEMS = 'article.episode, li.episode, li.episode-item, li.ep-card, li.ep-item, ' +
+    '.recent-card, .carousel-card:not(.is-channel), .dl-row, .fav-card, .ep-hero, a.search-result';
+  var TITLES = '.ep-title, .episode-title, .recent-card-title, .carousel-card-title, ' +
+    '.dl-row-title, .fav-card-title, .search-result-title, h1';
+  var timer = null;
+
+  function read() {
+    try {
+      var v = JSON.parse(localStorage.getItem(KEY) || '{}');
+      return (v && typeof v === 'object') ? v : {};
+    } catch (_) { return {}; }
+  }
+  function write(map) { try { localStorage.setItem(KEY, JSON.stringify(map)); } catch (_) {} }
+  function isDone(map, keys) { return keys.some(function (k) { return map.hasOwnProperty(k); }); }
+  function isId(k) { return k.indexOf('a:') !== 0 && k.indexOf('u:') !== 0; }
+  function add(list, k) { if (k && list.indexOf(k) === -1) list.push(k); }
+
+  function safeDecode(s) { try { return decodeURIComponent(s); } catch (_) { return s; } }
+
+  function audioKeys(src) {
+    var keys = [];
+    if (!src) return keys;
+    var u;
+    try { u = new URL(src, location.href); } catch (_) { return keys; }
+    if (u.protocol === 'data:' || u.protocol === 'blob:') return keys;
+    var name = safeDecode(u.pathname.split('/').pop() || '');
+    if (!name) return keys;
+    keys.push('a:' + name);
+    // Pipeline audio files are "<video id>_<title>.mp3".
+    var m = /^([A-Za-z0-9_-]{11})_/.exec(name);
+    if (m) keys.push(m[1]);
+    return keys;
+  }
+
+  function pageKey(href) {
+    try {
+      var m = /([^\/]+\/[^\/]+-\d{4}-\d{2}-\d{2}\.html)$/.exec(safeDecode(new URL(href, location.href).pathname));
+      return m ? 'u:' + m[1] : null;
+    } catch (_) { return null; }
+  }
+
+  function itemKeys(el) {
+    if (el._ttpKeys && el._ttpKeys.length) return el._ttpKeys;
+    var keys = [];
+    var nodes = [el].concat(Array.prototype.slice.call(
+      el.querySelectorAll('[data-ep-id], [data-fav-ep], [data-ep], [data-audio], [data-url], a[href]')));
+    nodes.forEach(function (n) {
+      ['data-ep-id', 'data-fav-ep', 'data-ep'].forEach(function (a) { add(keys, n.getAttribute(a)); });
+      ['data-audio', 'data-url'].forEach(function (a) {
+        audioKeys(n.getAttribute(a)).forEach(function (k) { add(keys, k); });
+      });
+      if (n.tagName === 'A') add(keys, pageKey(n.getAttribute('href')));
+    });
+    el._ttpKeys = keys;
+    return keys;
+  }
+
+  function keysForAudio(audio) {
+    var src = audio.currentSrc || audio.src || '';
+    var keys = audioKeys(src);
+    add(keys, audio.getAttribute('data-ep-id'));
+    var bar = window.TTPPlayer;
+    if (bar && bar.audio() === audio) {
+      var m = bar.meta() || {};
+      // A bar restored on a legacy page may still describe another class.
+      var same = true;
+      try { same = !m.src || new URL(m.src, location.href).href === new URL(src, location.href).href; } catch (_) {}
+      if (same && m.id && m.id !== m.src) add(keys, m.id);
+    }
+    if (audio.id === 'ep-audio') add(keys, pageKey(location.href));
+    // Aliases carried by the rows of this page (episode page link, ids).
+    Array.prototype.forEach.call(document.querySelectorAll(ITEMS), function (el) {
+      var k = itemKeys(el);
+      if (k.some(function (x) { return keys.indexOf(x) !== -1; })) k.forEach(function (x) { add(keys, x); });
+    });
+    return keys;
+  }
+
+  function mark(keys) {
+    if (!keys.length) return;
+    var map = read(), now = Date.now();
+    keys.forEach(function (k) { if (!map[k]) map[k] = now; });
+    write(map);
+    keys.filter(isId).forEach(function (k) { try { localStorage.removeItem('resume_' + k); } catch (_) {} });
+    refresh();
+  }
+
+  function unmark(keys) {
+    var map = read(), stamps = {};
+    keys.forEach(function (k) { if (map[k]) stamps[map[k]] = true; });
+    Object.keys(map).forEach(function (k) {
+      if (stamps[map[k]]) {
+        delete map[k];
+        if (isId(k)) { try { localStorage.removeItem('resume_' + k); } catch (_) {} }
+      }
+    });
+    write(map);
+    refresh();
+  }
+
+  function filterOn() {
+    try { return localStorage.getItem(FILTER_KEY) === '1'; } catch (_) { return false; }
+  }
+  function setFilter(on) {
+    try { localStorage.setItem(FILTER_KEY, on ? '1' : '0'); } catch (_) {}
+    refresh();
+  }
+
+  function injectCSS() {
+    if (document.getElementById('ttp-heard-css')) return;
+    var s = document.createElement('style');
+    s.id = 'ttp-heard-css';
+    s.textContent =
+      '.ttp-heard-hidden{display:none!important}' +
+      '.ttp-heard{display:flex;align-items:center;gap:8px;margin:3px 0}' +
+      '.ttp-heard-badge{display:inline-block;font-size:.68rem;font-weight:700;line-height:1.5;padding:1px 8px;' +
+        'border-radius:10px;border:1px solid currentColor;color:#2e8b57;cursor:pointer;white-space:nowrap}' +
+      '.ttp-heard-badge.is-progress{color:var(--color-accent, #e87722);cursor:default}' +
+      '.ttp-heard-bar{flex:1;max-width:90px;height:3px;border-radius:2px;overflow:hidden;background:var(--color-border, #ddd)}' +
+      '.ttp-heard-bar i{display:block;height:100%;background:var(--color-accent, #e87722)}' +
+      '.ttp-unheard-row{display:flex;margin:0 0 12px}' +
+      '.ttp-unheard-btn{font-family:inherit;font-size:.76rem;font-weight:600;padding:5px 13px;border-radius:20px;cursor:pointer;' +
+        'border:1px solid var(--color-border, #ddd);background:var(--color-surface, #fff);color:var(--color-text-subtle, #666)}' +
+      '.ttp-unheard-btn[aria-pressed=true]{background:#2e8b57;border-color:#2e8b57;color:#fff}';
+    document.head.appendChild(s);
+  }
+
+  function state(el, map) {
+    var keys = itemKeys(el);
+    if (isDone(map, keys)) return { name: 'done' };
+    var pos = 0;
+    keys.filter(isId).forEach(function (k) { pos = pos || getResumePosition(k); });
+    if (!pos) return { name: '' };
+    var holder = el.closest('[data-ep-dur], [data-dur]');
+    var dur = holder ? parseInt(holder.getAttribute('data-ep-dur') || holder.getAttribute('data-dur'), 10) : 0;
+    return { name: 'progress', pct: dur > 0 ? Math.min(100, Math.round(pos / dur * 100)) : 0 };
+  }
+
+  function badge(st) {
+    var box = document.createElement('div');
+    box.className = 'ttp-heard';
+    var b = document.createElement('span');
+    b.className = 'ttp-heard-badge';
+    if (st.name === 'done') {
+      var hint = _t3('Marquer comme non écouté', 'Mark as not listened', 'סמן כלא נשמע');
+      b.textContent = _t3('✓ Écouté', '✓ Listened', '✓ נשמע');
+      b.setAttribute('role', 'button');
+      b.setAttribute('tabindex', '0');
+      b.title = hint;
+      b.setAttribute('aria-label', b.textContent + ' — ' + hint);
+    } else {
+      b.classList.add('is-progress');
+      b.textContent = _t3('En cours', 'In progress', 'בהאזנה');
+    }
+    box.appendChild(b);
+    if (st.pct) {
+      var bar = document.createElement('span');
+      bar.className = 'ttp-heard-bar';
+      var fill = document.createElement('i');
+      fill.style.width = st.pct + '%';
+      bar.appendChild(fill);
+      box.appendChild(bar);
+    }
+    return box;
+  }
+
+  function filterButton() {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ttp-unheard-btn';
+    b.addEventListener('click', function () { setFilter(!filterOn()); });
+    return b;
+  }
+
+  function paintFilter(items, hidden) {
+    // Third-party sites embed embed.html: badges only, no filter there.
+    if (/\/embed(\.html)?$/.test(location.pathname)) return;
+    var hosts = document.querySelectorAll('.dur-filter, #dur-filter-row');
+    var own = document.querySelector('.ttp-unheard-row');
+    if (hosts.length) {
+      if (own) own.remove();
+      Array.prototype.forEach.call(hosts, function (h) {
+        if (!h.querySelector('.ttp-unheard-btn')) h.appendChild(filterButton());
+      });
+    } else if (!own) {
+      var first = Array.prototype.filter.call(items, function (el) {
+        return !el.matches('.ep-hero, a.search-result') && !el.closest('#player');
+      })[0];
+      if (first) {
+        own = document.createElement('div');
+        own.className = 'ttp-unheard-row';
+        own.appendChild(filterButton());
+        var list = first.parentElement;
+        list.parentElement.insertBefore(own, list);
+      }
+    }
+    var on = filterOn();
+    var label = _t3('Reste à écouter', 'Not listened yet', 'טרם נשמע');
+    if (on && hidden) label += ' · ' + hidden + ' ' + _t3('masqué(s)', 'hidden', 'מוסתרים');
+    Array.prototype.forEach.call(document.querySelectorAll('.ttp-unheard-btn'), function (b) {
+      if (b.textContent !== label) b.textContent = label;
+      if (b.getAttribute('aria-pressed') !== String(on)) b.setAttribute('aria-pressed', String(on));
+    });
+  }
+
+  function refresh() {
+    if (!document.body) return;
+    injectCSS();
+    var map = read(), on = filterOn(), hidden = 0;
+    var items = document.querySelectorAll(ITEMS);
+    Array.prototype.forEach.call(items, function (el) {
+      var st = state(el, map);
+      var sig = st.name + ':' + (st.pct || 0);
+      var old = el.querySelector('.ttp-heard');
+      if (el._ttpSig !== sig || (!!st.name) !== !!old) {
+        if (old) old.remove();
+        el._ttpSig = sig;
+        if (st.name) {
+          var title = el.querySelector(TITLES);
+          if (title) title.insertAdjacentElement('afterend', badge(st));
+          else el.appendChild(badge(st));
+        }
+      }
+      // Never the row being played, nor an explicit search result or the page's own class.
+      var hide = on && st.name === 'done' && !el.matches('.ep-hero, a.search-result') &&
+        !el.querySelector('.play-btn.playing');
+      el.classList.toggle('ttp-heard-hidden', hide);
+      if (hide) hidden++;
+    });
+    paintFilter(items, hidden);
+  }
+
+  function schedule() {
+    if (timer) return;
+    timer = setTimeout(function () { timer = null; refresh(); }, 120);
+  }
+
+  function track(e) {
+    var a = e.target;
+    if (!a || a.tagName !== 'AUDIO') return;
+    var src = a.currentSrc || a.src || '';
+    var ratio = (isFinite(a.duration) && a.duration > 0) ? a.currentTime / a.duration : 0;
+    if (e.type === 'ended' || ratio >= DONE) {
+      if (a._ttpMarked !== src) { a._ttpMarked = src; mark(keysForAudio(a)); }
+      return;
+    }
+    // Pages that drive the bar's <audio> themselves save no position: keep one.
+    if (e.type === 'timeupdate' && a.currentTime > 5) {
+      var meta = window.TTPPlayer && window.TTPPlayer.meta();
+      if (a.id === 'player-audio' && !(meta && meta.id)) {
+        var id = audioKeys(src).filter(isId)[0];
+        if (id) { try { localStorage.setItem('resume_' + id, Math.floor(a.currentTime)); } catch (_) {} }
+      }
+    }
+  }
+  // Media events do not bubble, but the capture phase sees every <audio>.
+  document.addEventListener('timeupdate', track, true);
+  document.addEventListener('ended', track, true);
+  ['play', 'pause', 'ended'].forEach(function (ev) { document.addEventListener(ev, schedule, true); });
+
+  // Window capture: a tap on the badge must not also play or open the card.
+  function onBadge(e) {
+    if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+    var b = e.target && e.target.closest && e.target.closest('.ttp-heard-badge');
+    if (!b) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var item = b.closest(ITEMS);
+    if (!item || b.classList.contains('is-progress')) return;
+    if (window.confirm(_t3('Marquer ce cours comme non écouté ?', 'Mark this class as not listened?',
+                           'לסמן את השיעור כלא נשמע?'))) unmark(itemKeys(item));
+  }
+  window.addEventListener('click', onBadge, true);
+  window.addEventListener('keydown', onBadge, true);
+
+  function start() {
+    refresh();
+    new MutationObserver(function (muts) {
+      var relevant = muts.some(function (m) {
+        return !(m.target.closest && m.target.closest('#player'));
+      });
+      if (relevant) schedule();
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+  window.addEventListener('storage', schedule);
+  window.addEventListener('pageshow', schedule);
+
+  return { refresh: refresh, filterOn: filterOn, setFilter: setFilter, mark: mark, unmark: unmark };
 })();
 
 (function initTTPPlayer() {

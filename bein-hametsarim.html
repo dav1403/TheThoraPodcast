@@ -750,7 +750,7 @@
 
     function play(ep) {
       if (!ep) return;
-      pTitle.textContent = ep.title;
+      pTitle.textContent = decodeEntities(ep.title);
       pCh.textContent    = ep.ch_name;
       pArt.src           = ep.thumbnail || ('artwork/' + ep.slug + '.png');
       audio.src          = ep.audio_url;
@@ -783,7 +783,7 @@
       // cours numérotés, jouables sur place — métaphore "playlist" collant à la
       // campagne (remplacer la musique par de la Torah).
       const rows = recents.slice(0, 10).map((ep, i) => `
-        <div class="dl-row" data-play="${i}">
+        <div class="dl-row" data-play="${i}" data-ep-id="${escapeHtml(ep.video_id || '')}">
           <span class="dl-row-num">${i + 1}</span>
           <img class="dl-row-thumb" src="${escapeHtml(ep.thumbnail || ('artwork/' + ep.slug + '.png'))}" alt=""
                loading="lazy" onerror="this.src='artwork/${escapeHtml(ep.slug)}.png'">

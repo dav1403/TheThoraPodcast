@@ -657,7 +657,7 @@
 
 
   function loadInPlayer(ep, chName, slug) {
-    playerTitle.textContent = ep.title;
+    playerTitle.textContent = decodeEntities(ep.title);
     playerCh.textContent    = chName;
     // 44 px slot — the thumbnail, never the 3000 px master.
     playerArt.onerror       = () => { playerArt.onerror = null; playerArt.src = `artwork/${slug}.png`; };
@@ -845,7 +845,7 @@
       const playBtn = ep.audio_url
         ? `<button class="play-btn" data-gidx="${gidx}">${playIcon()} ${t('listen')}</button>`
         : '';
-      return `<li class="ep-card" data-ep-dur="${ep.duration_secs || 0}">
+      return `<li class="ep-card" data-ep-dur="${ep.duration_secs || 0}" data-ep-id="${escapeHtml(ep.video_id || '')}">
         ${thumb}
         <div class="ep-body">
           <a class="ep-ch" href="${escapeHtml(ch.slug)}.html">${escapeHtml(ch.name)}</a>

@@ -636,7 +636,7 @@
 
 
   function loadInPlayer(ep, chName, slug) {
-    playerTitle.textContent = ep.title;
+    playerTitle.textContent = decodeEntities(ep.title);
     playerCh.textContent    = chName;
     // 44 px slot — the thumbnail, never the 3000 px master.
     playerArt.onerror       = () => { playerArt.onerror = null; playerArt.src = `artwork/${slug}.png`; };
