@@ -14,6 +14,7 @@ from pathlib import Path
 
 from build_mobile_index import build_mobile_index
 from date_titles import is_date_title
+from feeds_util import plain_text
 from lang_detect import episode_lang
 from weekly_paracha_pages import sitemap_entries as weekly_paracha_sitemap
 
@@ -1098,25 +1099,25 @@ def render_page(ch: dict, entries: list, all_channels: list,
         if is_date_title(ep.get("title")):
             continue  # LOG-04: skip episodes whose title is just a date (scripts/date_titles.py)
         thumb     = ep.get("thumbnail", "")
-        _raw = (ep.get("description") or "").strip()
+        _raw = plain_text(ep.get("description")).strip()
         _raw = re.sub(r"^[Dd]escription\s*:\s*", "", _raw)
         desc_raw = (_raw[:200].rstrip() + "…") if len(_raw) > 200 else _raw
         audio_url = ep.get("audio_url", "")
 
         thumb_tag = (
-            f'<a href="{esc(ep_path(slug, ep))}"><img class="ep-thumb" src="{esc(thumb)}" alt="{esc(ep["title"])}" loading="lazy"></a>'
+            f'<a href="{esc(ep_path(slug, ep))}"><img class="ep-thumb" src="{esc(thumb)}" alt="{esc(plain_text(ep["title"]))}" loading="lazy"></a>'
             if thumb else '<div class="ep-thumb-ph"></div>'
         )
         desc_tag  = f'<p class="ep-desc">{esc(desc_raw)}</p>' if desc_raw else ""
         video_id  = ep.get("video_id", "")
         audio_tag = (
             f'<button class="play-btn" data-ep-id="{esc(video_id)}" '
-            f'data-audio="{esc(audio_url)}" data-title="{esc(ep["title"])}" data-thumb="{esc(thumb)}">'
+            f'data-audio="{esc(audio_url)}" data-title="{esc(plain_text(ep["title"]))}" data-thumb="{esc(thumb)}">'
             f'<svg viewBox="0 0 10 10" fill="currentColor"><polygon points="2,1 9,5 2,9"/></svg> Écouter</button>'
             if audio_url else ""
         )
         share_tag = (
-            f'<button class="share-btn" data-epfile="{esc(ep_path(slug, ep))}" data-title="{esc(ep["title"])}">'
+            f'<button class="share-btn" data-epfile="{esc(ep_path(slug, ep))}" data-title="{esc(plain_text(ep["title"]))}">'
             f'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="11" height="11">'
             f'<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>'
             f'<polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>'
@@ -1131,7 +1132,7 @@ def render_page(ch: dict, entries: list, all_channels: list,
             f'    <article class="episode" data-dur="{dur_secs}" data-ep-lang="{episode_lang(ep, ch)}">\n'
             f'      {thumb_tag}\n'
             f'      <div class="ep-body">\n'
-            f'        <a class="ep-title" href="{esc(ep_path(slug, ep))}" style="color:inherit;text-decoration:none;display:block">{esc(ep["title"])}</a>\n'
+            f'        <a class="ep-title" href="{esc(ep_path(slug, ep))}" style="color:inherit;text-decoration:none;display:block">{esc(plain_text(ep["title"]))}</a>\n'
             f'        <time class="ep-date" datetime="{ep["published"][:10]}">{fmt_date(ep["published"], lang)}{" - " + fmt_dur(ep.get("duration_secs",0)) if ep.get("duration_secs") else ""}</time>\n'
             f'        {desc_tag}\n'
             f'        <div class="ep-actions">{audio_tag}{share_tag}</div>\n'
@@ -1145,7 +1146,7 @@ def render_page(ch: dict, entries: list, all_channels: list,
     for ep in sorted_entries[:30]:
         item = {
             "@type": "PodcastEpisode",
-            "name": ep["title"],
+            "name": plain_text(ep["title"]),
             "datePublished": ep["published"][:10],
         }
         if ep.get("audio_url"):
@@ -1540,11 +1541,11 @@ def render_episode_page(ep: dict, ch: dict, all_entries: list, all_channels: lis
     name     = ch["podcast_author"]
     lang     = ch.get("podcast_language", "fr")
     video_id = ep.get("video_id", "")
-    title    = ep.get("title", "")
+    title    = plain_text(ep.get("title"))
     pub      = ep.get("published", "")[:10]
     audio    = ep.get("audio_url", "")
     thumb    = ep.get("thumbnail", "")
-    desc     = (ep.get("description") or "").strip()
+    desc     = plain_text(ep.get("description")).strip()
     tags     = ep.get("tags") or []
     ep_slug  = ep_filename(ep, slug)
 
@@ -1572,22 +1573,22 @@ def render_episode_page(ep: dict, ch: dict, all_entries: list, all_channels: lis
         r_vid = r.get("video_id", "")
         r_thumb = r.get("thumbnail", "")
         r_thumb_tag = (
-            f'<a href="{esc(ep_filename(r, slug))}"><img class="ep-thumb" src="{esc(r_thumb)}" alt="{esc(r["title"])}" loading="lazy"></a>'
+            f'<a href="{esc(ep_filename(r, slug))}"><img class="ep-thumb" src="{esc(r_thumb)}" alt="{esc(plain_text(r["title"]))}" loading="lazy"></a>'
             if r_thumb else '<div class="ep-thumb-ph"></div>'
         )
         related_parts.append(
             f'<article class="episode">'
             f'{r_thumb_tag}'
             f'<div class="ep-body">'
-            f'<a class="ep-title" href="{esc(ep_filename(r, slug))}" style="color:inherit;text-decoration:none;display:block">{esc(r["title"])}</a>'
+            f'<a class="ep-title" href="{esc(ep_filename(r, slug))}" style="color:inherit;text-decoration:none;display:block">{esc(plain_text(r["title"]))}</a>'
             f'<time class="ep-date" datetime="{r["published"][:10]}">{fmt_date(r["published"], lang)}'
             + (f' · {fmt_dur(r.get("duration_secs", 0))}' if r.get('duration_secs') else '') + '</time>'
             f'<div class="ep-actions">'
             f'<button class="play-btn" data-ep-id="{esc(r_vid)}" data-audio="{esc(r["audio_url"])}"'
-            f' data-title="{esc(r["title"])}" data-thumb="{esc(r_thumb)}">'
+            f' data-title="{esc(plain_text(r["title"]))}" data-thumb="{esc(r_thumb)}">'
             f'<svg viewBox="0 0 10 10" fill="currentColor" width="10" height="10">'
             f'<polygon points="2,1 9,5 2,9"/></svg> Écouter</button>'
-            f'<button class="share-btn" data-epfile="{esc(ep_path(slug, r))}" data-title="{esc(r["title"])}">'
+            f'<button class="share-btn" data-epfile="{esc(ep_path(slug, r))}" data-title="{esc(plain_text(r["title"]))}">'
             f'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="11" height="11">'
             f'<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>'
             f'<polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>'
@@ -2011,7 +2012,7 @@ def _last_class_fields(ep: dict | None, suffix: str = "") -> dict:
         }
     return {
         f"last_published{suffix}": ep.get("published") or None,
-        f"last_title{suffix}": ep.get("title") or "",
+        f"last_title{suffix}": plain_text(ep.get("title")),
         f"last_video_id{suffix}": ep.get("video_id") or "",
         f"last_audio_url{suffix}": ep.get("audio_url") or "",
         f"last_duration_secs{suffix}": ep.get("duration_secs") or 0,
@@ -2127,7 +2128,7 @@ def build_home_json(
         return {
             "slug": ch["slug"],
             "ch_name": ch["podcast_author"],
-            "title": ep.get("title", ""),
+            "title": plain_text(ep.get("title")),
             "published": ep.get("published", ""),
             "thumbnail": ep.get("thumbnail", ""),
             "audio_url": ep.get("audio_url", ""),
@@ -2223,7 +2224,7 @@ def build_home_json(
                     "episodes": [{
                         "slug": sp_ch["slug"],
                         "ch_name": sp_ch["podcast_author"],
-                        "title": e.get("title", ""),
+                        "title": plain_text(e.get("title")),
                         "published": e.get("published", ""),
                         "thumbnail": e.get("thumbnail", ""),
                         "audio_url": e.get("audio_url", ""),
@@ -2342,7 +2343,7 @@ def build_latest_index(
         row = {
             "slug": ch["slug"],
             "ch_name": ch["podcast_author"],
-            "title": ep.get("title", ""),
+            "title": plain_text(ep.get("title")),
             "published": ep.get("published", ""),
             "thumbnail": ep.get("thumbnail", ""),
             "audio_url": ep.get("audio_url", ""),
@@ -2350,7 +2351,7 @@ def build_latest_index(
             "url": ep_path(ch["slug"], ep),
             # The list shows description.slice(0, 200); shipping more would be
             # dead weight on every visitor.
-            "description": (ep.get("description") or "")[:200],
+            "description": plain_text(ep.get("description"))[:200],
             "duration_secs": ep.get("duration_secs", 0) or 0,
             "lang": lang,
         }
@@ -2434,7 +2435,7 @@ def build_search_index(all_data: list[tuple]) -> None:
             if not title or not published:
                 continue
             index.append({
-                "t": title,
+                "t": plain_text(title),
                 "c": ch_name,
                 "u": ep_path(slug, ep),
                 "d": published[:10],

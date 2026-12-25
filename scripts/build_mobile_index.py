@@ -42,6 +42,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from feeds_util import plain_text
 from lang_detect import LANGS, episode_lang
 
 # ─── Tables — kept byte-identical to the site pages ──────────────────────────
@@ -616,7 +617,7 @@ def _row(ch_idx: int, ep: dict, prefixes: dict[str, int], lang: str) -> list:
     return [
         ch_idx,
         ep["video_id"],
-        ep["title"],
+        plain_text(ep["title"]),
         ep["published"][:10],
         int(ep.get("duration_secs") or 0),
         audio,

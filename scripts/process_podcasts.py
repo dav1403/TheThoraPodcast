@@ -30,7 +30,8 @@ from yt_dlp import YoutubeDL
 from feedgen.feed import FeedGenerator
 from feedgen.ext.base import BaseExtension
 from lxml import etree
-from feeds_util import PODCAST_NS, itunes_image_url, podcast_guid, write_feed_if_changed
+from feeds_util import (PODCAST_NS, itunes_image_url, plain_text, podcast_guid,
+                        write_feed_if_changed)
 import channel_errors
 import boto3
 from botocore.config import Config
@@ -948,8 +949,8 @@ def build_rss_feed(channel_cfg: dict, channel_info: dict, entries: list[dict], f
     for entry in sorted(entries, key=lambda e: e["published"], reverse=True):
         fe = fg.add_entry()
         fe.id(entry["video_id"])
-        fe.title(entry["title"])
-        fe.description(entry.get("description") or entry["title"])
+        fe.title(plain_text(entry["title"]))
+        fe.description(plain_text(entry.get("description") or entry["title"]))
         fe.published(entry["published"])
         ep_url = ep_page_url(channel_cfg["slug"], entry)
         fe.link(href=ep_url, rel="alternate")

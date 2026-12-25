@@ -51,6 +51,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from feeds_util import plain_text  # noqa: E402
 from generate_channel_pages import ep_path  # noqa: E402  (URL form must match the site)
 from lang_detect import LANGS, episode_lang  # noqa: E402
 
@@ -157,7 +158,7 @@ def load_episodes() -> dict[str, dict]:
         entries = json.loads(entries_path.read_text(encoding="utf-8"))
         for ep in entries:
             vid = ep.get("video_id")
-            title = ep.get("title") or ""
+            title = plain_text(ep.get("title"))
             published = ep.get("published") or ""
             if not vid or not title or not published or vid in episodes:
                 continue
