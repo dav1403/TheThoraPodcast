@@ -35,6 +35,28 @@ def plain_text(value: str | None) -> str:
     """
     return html.unescape(value or "")
 
+
+_MD_LINK_RE = re.compile(r"\[([^\]\n]+)\]\((?:https?://|/)[^)\s]*\)")
+_MD_LINE_RE = re.compile(r"^[ \t]*(?:#{1,6}|>)[ \t]+", re.MULTILINE)
+_MD_BULLET_RE = re.compile(r"^([ \t]*)\*[ \t]+", re.MULTILINE)
+_MD_UNDERSCORE_RE = re.compile(r"(?<![\w/])__(?=\S)(.+?)(?<=\S)__(?![\w/])")
+_MD_STAR_RE = re.compile(r"(?<![\w*])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![\w*])")
+
+
+def strip_markdown(value: str | None) -> str:
+    """Remove raw Markdown from a text shown as plain text (channel descriptions).
+
+    The descriptions written by Claude (fetch_channel_info.py) can carry `**bold**`
+    or headings. Output time only: the stored file is not modified. Unpaired `**`
+    (truncated text) is dropped too; hashtags and URLs are left alone.
+    """
+    text = _MD_LINK_RE.sub(r"\1", value or "")
+    text = _MD_LINE_RE.sub("", text)
+    text = _MD_BULLET_RE.sub(r"\1• ", text)
+    text = text.replace("**", "").replace("`", "")
+    text = _MD_UNDERSCORE_RE.sub(r"\1", text)
+    return _MD_STAR_RE.sub(r"\1", text)
+
 # Podcasting 2.0 namespace, declared on <rss> so <podcast:guid> resolves.
 PODCAST_NS = "https://podcastindex.org/namespace/1.0"
 

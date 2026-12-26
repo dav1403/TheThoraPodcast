@@ -661,13 +661,19 @@ function _buildCourseLangSwitch() {
 // (Rav-benizri, Nahal-Haim) get their other-language classes hidden, and the
 // on-page counter — any [data-ep-count] element — is rewritten to match.
 // No-op on pages without the attribute (older, not-yet-regenerated pages).
-function _applyCourseLangToStaticList() {
+// Also used by the duration filter of those pages, which writes `hidden` too.
+function courseLangRowKeeps(el) {
   var pref = window.TTPPrefs.courseLang();
+  var lang = el.getAttribute('data-ep-lang');
+  return pref === 'all' || !lang || lang === pref;
+}
+
+function _applyCourseLangToStaticList() {
   var rows = document.querySelectorAll('[data-ep-lang]');
   if (!rows.length) return;
   var shown = 0;
   Array.prototype.forEach.call(rows, function (el) {
-    var keep = (pref === 'all') || (el.getAttribute('data-ep-lang') === pref);
+    var keep = courseLangRowKeeps(el);
     el.hidden = !keep;
     if (keep) shown++;
   });

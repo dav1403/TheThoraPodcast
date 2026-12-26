@@ -14,7 +14,7 @@ from pathlib import Path
 
 from build_mobile_index import build_mobile_index
 from date_titles import is_date_title
-from feeds_util import plain_text
+from feeds_util import plain_text, strip_markdown
 from lang_detect import episode_lang
 from weekly_paracha_pages import sitemap_entries as weekly_paracha_sitemap
 
@@ -1065,15 +1065,15 @@ def render_page(ch: dict, entries: list, all_channels: list,
     ep_count  = len(entries)
 
     channel_info    = load_channel_info(slug)
-    yt_description  = (channel_info.get("description") or "").strip()
+    yt_description  = strip_markdown(channel_info.get("description")).strip()
 
     default_lang = lang  # channel's native language is the default
 
     fallback_desc_fr = f"Écoutez tous les cours de Torah du {name}. {ep_count} épisodes disponibles sur Spotify, Apple Podcasts et Deezer."
     fallback_desc_he = f"האזינו לשיעורי התורה של {name}. {ep_count} פרקים זמינים בפודקאסט."
 
-    seo_description  = (channel_info.get("seo_description") or "").strip()
-    page_description = (channel_info.get("page_description") or "").strip()
+    seo_description  = strip_markdown(channel_info.get("seo_description")).strip()
+    page_description = strip_markdown(channel_info.get("page_description")).strip()
     description      = seo_description or (yt_description[:155] if yt_description else (fallback_desc_he if lang == "he" else fallback_desc_fr))
 
     # Platform buttons
@@ -1407,10 +1407,12 @@ def render_page(ch: dict, entries: list, all_channels: list,
     const filter = btn.dataset.dur;
     document.querySelectorAll('#ep-list .episode').forEach(ep => {{
       const d = parseInt(ep.dataset.dur) || 0;
-      if (filter === 'all')    {{ ep.hidden = false; return; }}
-      if (filter === 'short')  {{ ep.hidden = !(d > 0 && d < 300); return; }}
-      if (filter === 'medium') {{ ep.hidden = !(d >= 300 && d <= 1200); return; }}
-      if (filter === 'long')   {{ ep.hidden = !(d > 1200); return; }}
+      const durOk = filter === 'all'
+        || (filter === 'short'  && d > 0 && d < 300)
+        || (filter === 'medium' && d >= 300 && d <= 1200)
+        || (filter === 'long'   && d > 1200);
+      // `hidden` is shared with the course-language switch: keep both.
+      ep.hidden = !(durOk && (typeof courseLangRowKeeps !== 'function' || courseLangRowKeeps(ep)));
     }});
   }}
   // Show more / less for channel description
@@ -2220,7 +2222,7 @@ def build_home_json(
                     "count": len(sp_entries),
                     "count_fr": sp_lang["fr"],
                     "count_he": sp_lang["he"],
-                    "description": (info.get("description") or "")[:280],
+                    "description": strip_markdown(info.get("description"))[:280],
                     "episodes": [{
                         "slug": sp_ch["slug"],
                         "ch_name": sp_ch["podcast_author"],

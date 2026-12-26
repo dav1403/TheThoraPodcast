@@ -762,11 +762,11 @@
       });
     }
     if (searchQuery) {
-      const q = searchQuery.toLowerCase();
+      const q = searchText(searchQuery);
       flat = flat.filter(x =>
-        x.ep.title.toLowerCase().includes(q) ||
-        x.ch.name.toLowerCase().includes(q) ||
-        (x.ep.description || '').toLowerCase().includes(q)
+        searchText(x.ep.title).includes(q) ||
+        searchText(x.ch.name).includes(q) ||
+        searchText(x.ep.description).includes(q)
       );
       // latest.json only holds the newest classes, so a search limited to it
       // would silently stop finding older ones. search-index.json (the very file
@@ -793,6 +793,9 @@
   }
 
   const SEARCH_EXTRA_MAX = 500;
+  // What the visitor reads: stored titles may still carry `&#39;` / `&quot;`.
+  function searchText(s) { return decodeEntities(s || '').toLowerCase(); }
+
   function searchIndexMatches(q) {
     // These rows carry no duration, so they cannot honour the duration chips --
     // rather than guess, the fallback stands down while one is active.
@@ -806,7 +809,7 @@
       if (out.length >= SEARCH_EXTRA_MAX) break;
       if (seen.has(r.u)) continue;
       if (HITAT_RE.test(r.t || '')) continue;
-      if (!(r.t || '').toLowerCase().includes(q) && !(r.c || '').toLowerCase().includes(q)) continue;
+      if (!searchText(r.t).includes(q) && !searchText(r.c).includes(q)) continue;
       const ch = chByName.get(r.c) || { slug: '', name: r.c || '' };
       if (!courseLangKeeps(r, ch)) continue;
       // Deliberately partial row: the index carries no thumbnail, duration nor
