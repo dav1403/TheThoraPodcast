@@ -6,6 +6,7 @@ string, every file of a deployment carries Last-Modified = unpack time, and
 objects are cached max-age=600.
 """
 import hashlib
+import http.client
 import json
 import sys
 from email.utils import formatdate
@@ -131,3 +132,48 @@ def test_stale_copy_that_never_expires_is_red(run_verify):
 def test_all_good_no_wait(run_verify):
     assert run_verify(FakeSite([(GOOD, hdr(T))])) == 0
     assert run_verify.slept == []
+
+
+class _Resp:
+    status = 200
+    headers = {"Content-Type": "application/xml"}
+
+    def __init__(self, cut):
+        self.cut = cut
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        if self.cut:
+            raise http.client.IncompleteRead(b"abc", 100)
+        return b"<rss/>"
+
+
+@pytest.mark.parametrize("cuts,ok", [(1, True), (2, True), (3, False)])
+def test_fetch_retries_a_read_cut_short(monkeypatch, cuts, ok):
+    seq = iter([True] * cuts + [False])
+    slept = []
+    monkeypatch.setattr(site_deploy.urllib.request, "urlopen", lambda *a, **k: _Resp(next(seq)))
+    monkeypatch.setattr(site_deploy.time, "sleep", slept.append)
+    if ok:
+        assert site_deploy.fetch("https://x/f.xml") == (200, _Resp.headers, b"<rss/>")
+        assert len(slept) == cuts
+    else:
+        with pytest.raises(http.client.IncompleteRead):
+            site_deploy.fetch("https://x/f.xml")
+
+
+def test_fetch_does_not_retry_an_http_error(monkeypatch):
+    calls = []
+
+    def boom(*a, **k):
+        calls.append(1)
+        raise site_deploy.urllib.error.HTTPError("https://x", 404, "nf", {}, None)
+
+    monkeypatch.setattr(site_deploy.urllib.request, "urlopen", boom)
+    assert site_deploy.fetch("https://x")[0] == 404
+    assert len(calls) == 1

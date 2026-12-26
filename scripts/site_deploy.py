@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import subprocess
@@ -127,13 +128,25 @@ DEFAULT_MAX_AGE = 600
 FRESH_MISMATCH_RETRY = 30     # s, once, for a copy of this deployment
 
 
+# A read cut short by the network (IncompleteRead on a 15 MB feed, reset, timeout)
+# is not a defect of the site: on 26/12/2026 one turned a good deployment red.
+FETCH_RETRY_DELAYS = (3, 10)  # s, before the 2nd and 3rd attempts
+
+
 def fetch(url: str, timeout: int = 30) -> tuple[int, dict, bytes]:
     req = urllib.request.Request(url, headers=UA)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, dict(r.headers), r.read()
-    except urllib.error.HTTPError as e:
-        return e.code, dict(e.headers or {}), b""
+    for delay in (*FETCH_RETRY_DELAYS, None):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, dict(r.headers), r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, dict(e.headers or {}), b""
+        except (http.client.HTTPException, OSError) as e:   # URLError, timeouts, resets
+            if delay is None:
+                raise
+            print(f"::notice::{url}: {type(e).__name__} ({e}) - retry in {delay}s", flush=True)
+            time.sleep(delay)
+    raise AssertionError("unreachable")
 
 
 def bust(base: str, path: str) -> str:
