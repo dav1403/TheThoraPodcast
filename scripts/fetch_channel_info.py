@@ -119,16 +119,29 @@ Retourne uniquement le texte."""
     }
 
 
+def regenerate_slugs() -> set:
+    """Slugs from REGENERATE_SLUGS (comma-separated workflow input). When set,
+    only these channels run and their existing descriptions are replaced."""
+    return {s.strip() for s in os.environ.get("REGENERATE_SLUGS", "").split(",") if s.strip()}
+
+
 def main():
     channels = json.loads(CHANNELS_FILE.read_text(encoding="utf-8"))
+    forced = regenerate_slugs()
+    unknown = forced - {ch["slug"] for ch in channels if ch.get("enabled")}
+    if unknown:
+        print(f"ERROR: unknown or disabled slug(s): {', '.join(sorted(unknown))}"); sys.exit(1)
+    failed = False
     for ch in channels:
         if not ch.get("enabled"):
             continue
         slug = ch["slug"]
+        if forced and slug not in forced:
+            continue
         out  = FEEDS_DIR / f"{slug}.channel_info.json"
 
         existing = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
-        if existing.get("page_description"):
+        if existing.get("page_description") and slug not in forced:
             print(f"  {slug} — already has page description, skipping")
             continue
 
@@ -137,6 +150,7 @@ def main():
             info = fetch_youtube_info(ch["youtube_channel_id"])
         except Exception as e:
             print(f"    ERROR fetching YouTube info: {e}")
+            failed = failed or slug in forced
             continue
 
         print(f"    Generating descriptions with Claude...")
@@ -148,14 +162,20 @@ def main():
             )
             info.update(descs)
             print(f"    SEO  → {descs['seo_description']}")
-            print(f"    Page → {descs['page_description'][:120]}...")
+            page = descs["page_description"]
+            print(f"    Page → {page if slug in forced else page[:120] + '...'}")
         except Exception as e:
             print(f"    ERROR generating descriptions: {e}")
+            if slug in forced:  # keep the current text rather than blank it
+                failed = True
+                continue
             info["seo_description"]  = ""
             info["page_description"] = ""
 
         out.write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"    Saved → {out}")
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,11 @@ name: Fetch Channel Info (one-time)
 
 on:
   workflow_dispatch:
+    inputs:
+      regenerate:
+        description: 'Slugs to rewrite, comma-separated (empty = only channels without a description)'
+        type: string
+        default: ''
 
 concurrency:
   group: fetch-channel-info${{ github.ref != 'refs/heads/main' && '-staging' || '' }}
@@ -54,6 +59,7 @@ jobs:
         env:
           YOUTUBE_API_KEY:   ${{ secrets.YOUTUBE_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          REGENERATE_SLUGS:  ${{ inputs.regenerate }}
         run: python scripts/fetch_channel_info.py
 
       - name: Push the channel_info files (partial push)
