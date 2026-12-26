@@ -74,7 +74,4 @@ jobs:
       - name: Publish (dispatch deploy-site, which regenerates the pages)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # force: a partial push keeps the state generation, so deploy-site would
-        # answer "already deployed" and the new descriptions would never go online
-        # (run 51976824468, 26/12/2026).
-        run: gh workflow run deploy-site.yml --ref "${{ github.ref_name }}" -R "${{ github.repository }}" -f force=true
+        run: gh workflow run deploy-site.yml --ref "${{ github.ref_name }}" -R "${{ github.repository }}"
