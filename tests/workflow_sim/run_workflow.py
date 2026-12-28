@@ -220,6 +220,13 @@ def scenarios(sim: Sim):
     r = sim.run()
     r2 = sim.run("workflow_dispatch", {"scheduled": "true"})
     gate = r2.steps["gate"]["outputs"]
+    check("gate: a recording still awaited keeps the full run (prudent, retried)", gate.get("run") == "true" and "ended" in gate["reason"], gate)
+    sim.video("ended", c, age_h=3)
+    r = sim.run()
+    check("recording now available: imported once", sim.entries(c).count("ended") == 1, r.attempts)
+    sim.run()
+    r2 = sim.run("workflow_dispatch", {"scheduled": "true"})
+    gate = r2.steps["gate"]["outputs"]
     check("gate: a start by the Cloudflare scheduler can stop early", gate.get("run") == "false", gate)
     check("gate stopped: nothing else runs", len(r2.executed) <= 3 and r2.status == "success", r2.executed)
     r = sim.run("workflow_dispatch", {"scheduled": "false", "process_budget": "0", "backfill_budget_override": "0"})
