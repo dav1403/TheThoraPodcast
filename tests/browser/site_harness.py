@@ -20,8 +20,9 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests" / "fixtures"
 PAGES = ["index.html", "rabbins.html", "derniers-cours.html", "mes-favoris.html",
-         "daf-hayomi.html", "reglages.html"]
+         "daf-hayomi.html", "reglages.html", "themes.html", "paracha.html", "bein-hametsarim.html"]
 AUDIO_SECS = 600
+DIRECT_AUDIO = os.environ.get("TTP_ENGINE", "chromium") != "chromium"
 
 
 def silent_wav(seconds: int = AUDIO_SECS) -> bytes:
@@ -91,7 +92,13 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
             f = f / "index.html"
         if not f.is_file():
             return self._send(404, b"not found", "text/plain", body)
-        self._send(200, f.read_bytes(), self.guess_type(str(f)), body)
+        data = f.read_bytes()
+        # WebKit and Firefox: the media stack does not follow an intercepted
+        # request, so the pages point straight at the local sound.
+        if DIRECT_AUDIO and f.suffix in (".html", ".json"):
+            data = data.replace(b"https://cdn.example.com/",
+                                f"http://{self.headers['Host']}/__audio__/".encode())
+        self._send(200, data, self.guess_type(str(f)), body)
 
     def _send(self, status, data, ctype, body, extra=None):
         self.send_response(status)

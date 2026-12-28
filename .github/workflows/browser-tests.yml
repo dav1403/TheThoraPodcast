@@ -1,0 +1,64 @@
+name: Browser tests (branches)
+
+# Player, search, history and My feed in real engines, on the test fixtures:
+# nothing is deployed, no secret, every request leaving the runner is blocked.
+# Only on work branches or by hand: never on main, never on a schedule.
+# Public repository: these minutes are free.
+
+on:
+  push:
+    branches: ['ttp04/**']
+    paths: ['js/**', '*.html', 'scripts/generate_channel_pages.py', 'tests/browser/**', 'tests/fixtures/**',
+            'tests/preview/**', '.github/workflows/browser-tests.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: ${{ matrix.source != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Chromium desktop, engine: chromium, device: '', source: ''}
+          - {name: Firefox desktop, engine: firefox, device: '', source: ''}
+          - {name: WebKit desktop, engine: webkit, device: '', source: ''}
+          - {name: WebKit iPhone 13 (emulated), engine: webkit, device: 'iPhone 13', source: ''}
+          - {name: Chromium Pixel 7 (emulated), engine: chromium, device: 'Pixel 7', source: ''}
+          - {name: 'Reference: main in Chromium (failures expected)', engine: chromium, device: '', source: main}
+          - {name: 'Reference: main in WebKit iPhone 13 (failures expected)', engine: webkit, device: 'iPhone 13', source: main}
+    env:
+      TTP_ENGINE: ${{ matrix.engine }}
+      TTP_DEVICE: ${{ matrix.device }}
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        if: matrix.source != ''
+        with:
+          ref: ${{ matrix.source }}
+          path: reference
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install -q -r requirements.txt pytest pytest-xdist playwright==1.63.0
+      - run: python -m playwright install --with-deps ${{ matrix.engine }}
+      - name: Tests
+        run: |
+          if [ -n "${{ matrix.source }}" ]; then export TTP_SITE_SOURCE="$PWD/reference"; fi
+          python -m pytest tests/browser -n 3 -q --tb=short -rA -p no:cacheprovider 2>&1 | tee result.txt | grep -vE '^PASSED' | tail -150
+          exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: result-${{ strategy.job-index }}
+          path: result.txt

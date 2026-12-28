@@ -1,4 +1,7 @@
-"""Browser fixtures: the generated site, served locally, opened in Chromium.
+"""Browser fixtures: the generated site, served locally, opened in a real engine.
+
+TTP_ENGINE        chromium (default), webkit or firefox. Playwright's WebKit is the
+                  engine of Safari, NOT Safari on an iPhone.
 
 TTP_SITE_SOURCE   source tree to test (default: this one). Point it at a clean
                   checkout of main to reproduce the behaviour before a fix.
@@ -22,12 +25,18 @@ def pw():
 
 @pytest.fixture(scope="session")
 def browser(pw):
+    engine = os.environ.get("TTP_ENGINE") or "chromium"
+    opts = {}
+    if engine == "chromium":
+        opts = dict(channel=os.environ.get("TTP_BROWSER") or None,
+                    executable_path=os.environ.get("TTP_CHROMIUM") or None,
+                    args=["--autoplay-policy=no-user-gesture-required"])
+    elif engine == "firefox":
+        opts = dict(firefox_user_prefs={"media.autoplay.default": 0})
     try:
-        b = pw.chromium.launch(channel=os.environ.get("TTP_BROWSER") or None,
-                               executable_path=os.environ.get("TTP_CHROMIUM") or None,
-                               args=["--autoplay-policy=no-user-gesture-required"])
+        b = getattr(pw, engine).launch(**opts)
     except Exception as exc:  # pragma: no cover - browser not installed
-        pytest.skip(f"chromium unavailable: {exc}")
+        pytest.skip(f"{engine} unavailable: {exc}")
     yield b
     b.close()
 
@@ -45,6 +54,8 @@ def ctx(browser, base, pw):
     device = os.environ.get("TTP_DEVICE")
     opts = dict(pw.devices[device]) if device else {}
     opts.pop("default_browser_type", None)
+    if os.environ.get("TTP_ENGINE") == "firefox":
+        opts.pop("is_mobile", None)       # not supported by Firefox
     c = H.new_context(browser, base, **opts)
     yield c
     c.close()
