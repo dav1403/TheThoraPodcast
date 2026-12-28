@@ -1128,7 +1128,8 @@
     if (searchLoading) return searchLoading;
     searchLoading = fetch('search-index.json')
       .then(r => (r.ok ? r.json() : []))
-      .then(data => { searchIndex = Array.isArray(data) ? data : []; return searchIndex; })
+      .then(prepareSearchRows)
+      .then(data => { searchIndex = data; return searchIndex; })
       .catch(() => { searchIndex = []; return searchIndex; });
     return searchLoading;
   }
@@ -1361,9 +1362,7 @@
       const rows = (searchIndex || []).filter(ep => {
         // search-index.json carries the course language in `l`.
         if (!courseLangKeeps(ep)) return false;
-        const t = (ep.t || '').toLowerCase();
-        const c = (ep.c || '').toLowerCase();
-        return t.includes(q) || c.includes(q);
+        return ep.nt.includes(q) || ep.nc.includes(q);
       });
       // Index is built channel-by-channel; sort matches newest-first for display.
       rows.sort((a, b) => (b.d || '').localeCompare(a.d || ''));
@@ -1398,7 +1397,7 @@
 
     let pending = false;
     async function runSearch() {
-      const q = input.value.toLowerCase().trim();
+      const q = searchNorm(input.value);
       if (!q) {
         results.hidden = true;
         results.innerHTML = '';
@@ -1409,7 +1408,8 @@
       }
       // Transcript search runs in parallel with the title search: it hits
       // different files and must never delay the (instant) title results.
-      if (ftsBox) runFts(q, ftsBox);
+      // Its index has its own folding rule (ftsFold): give it the raw text.
+      if (ftsBox) runFts(input.value, ftsBox);
       showHome(false);
       if (!searchIndex) {
         // First query before the index arrived: show a brief loading note.
@@ -1421,10 +1421,10 @@
         await loadSearchIndex();
         pending = false;
         // The input may have changed while loading — re-read it.
-        if (input.value.toLowerCase().trim() !== q && input.value.trim()) return runSearch();
-        if (!input.value.trim()) { results.hidden = true; showHome(true); return; }
+        if (searchNorm(input.value) !== q && searchNorm(input.value)) return runSearch();
+        if (!searchNorm(input.value)) { results.hidden = true; showHome(true); return; }
       }
-      renderResults(input.value.toLowerCase().trim());
+      renderResults(searchNorm(input.value));
     }
 
     // Kick off the lazy load as soon as the user shows intent (focus), so the

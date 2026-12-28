@@ -70,6 +70,35 @@ function _escapeRaw(s) {
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+// ─── Search normalisation ────────────────────────────────────────────────────
+// SINGLE rule for the title/rav searches: what is typed and what is searched go
+// through it, so an accent, a capital, an iPhone apostrophe, Hebrew vowels, a
+// geresh or a hyphen never change the results. Comparison only: titles are
+// displayed as stored. Not slugify(): that one names the pages, never touch it.
+function searchNorm(s) {
+  return decodeEntities(s).toLowerCase().normalize('NFD')
+    .replace(/[\p{Mn}\p{Cf}'’‘‛ʼʻ`´′"“”„«»″׳״]/gu, '')
+    .replace(/œ/g, 'oe').replace(/æ/g, 'ae')
+    .replace(/[\s\p{Pd}]+/gu, ' ').trim();
+}
+
+// Adds the normalised title / rav name (`nt`, `nc`) to the rows of
+// search-index.json, in slices, so a phone never freezes while it types.
+function prepareSearchRows(rows) {
+  if (!Array.isArray(rows)) return Promise.resolve([]);
+  var names = {}, i = 0;
+  return new Promise(function (done) {
+    (function slice() {
+      for (var end = Math.min(i + 1500, rows.length); i < end; i++) {
+        var r = rows[i], c = r.c || '';
+        r.nt = searchNorm(r.t);
+        r.nc = names['$' + c] || (names['$' + c] = searchNorm(c));
+      }
+      if (i < rows.length) setTimeout(slice, 0); else done(rows);
+    })();
+  });
+}
+
 function slugify(title, maxLen = 70) {
   return title.toLowerCase().normalize('NFD')
     .replace(/\p{Mn}/gu, '')

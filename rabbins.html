@@ -744,15 +744,15 @@
   //      once, and only once the visitor actually types.
   // Stage 1 answers instantly; stage 2 re-renders when it lands. Same pattern
   // as derniers-cours.html.
-  const titlesBySlug  = new Map();         // slug -> array of lowercased titles
+  const titlesBySlug  = new Map();         // slug -> array of normalised titles (searchNorm)
   const slugByName    = new Map();         // rav display name -> channel slug
   const chMetaBySlug  = new Map();         // channel slug -> latest.json record
   let   speakerDefs   = [];                // speakers.json (from_channels + title_patterns)
-  function addTitle(slug, title) {
+  function addTitle(slug, title, norm) {
     if (!slug || !title) return;
     let arr = titlesBySlug.get(slug);
     if (!arr) titlesBySlug.set(slug, (arr = []));
-    arr.push(title.toLowerCase());
+    arr.push(norm || searchNorm(title));
   }
 
   let searchIdxPending = false, searchIdxLoaded = false;
@@ -763,19 +763,20 @@
     fetch('search-index.json')
       .then(r => r.ok ? r.json() : [])
       .catch(() => [])
+      .then(prepareSearchRows)
       .then(rows => {
         for (const r of rows) {
           const slug = slugByName.get(r.c);
           // A class in the other language must not surface a rav the
           // course-language filter has already removed from the grid.
           if (!courseLangKeeps(r, chMetaBySlug.get(slug))) continue;
-          if (slug) addTitle(slug, r.t);
+          if (slug) addTitle(slug, r.t, r.nt);
           // A manually-added guest has no channel of his own: he is matched on
           // the title with the very patterns build_latest_index uses server-side.
           for (const sp of speakerDefs) {
             if (!slug || !(sp.from_channels || []).includes(slug)) continue;
             if ((sp.title_patterns || []).some(p => (r.t || '').toLowerCase().includes(p.toLowerCase())))
-              addTitle(sp.slug, r.t);
+              addTitle(sp.slug, r.t, r.nt);
           }
         }
         searchIdxPending = false;
@@ -786,7 +787,7 @@
 
   // Keyword rule: match the rabbi NAME first (rank 0), then a course TITLE (rank 1).
   function matchRank(d, q) {
-    const name = (d.ch.podcast_author || '').toLowerCase();
+    const name = searchNorm(d.ch.podcast_author);
     if (name.includes(q)) return 0;
     const titles = titlesBySlug.get(d.ch.slug);
     if (titles && titles.some(t => t.includes(q))) return 1;
@@ -985,7 +986,7 @@
 
     const searchInput = document.getElementById('rabbi-search');
     if (searchInput) searchInput.addEventListener('input', () => {
-      searchQuery = searchInput.value.toLowerCase().trim();
+      searchQuery = searchNorm(searchInput.value);
       // The catalogue-wide title index is worth its weight only once the
       // visitor really searches — a browsing visitor never pays for it.
       if (searchQuery) ensureSearchIndex();
