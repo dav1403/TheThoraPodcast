@@ -1,0 +1,59 @@
+name: GA4 history export (one shot)
+
+# TTP-03-A, D27.1. One-shot, read only, isolated from production.
+# Starts only when the request file below is pushed on the analytics branch:
+# a deliberate act, no schedule. (workflow_dispatch would require this file on
+# main.) The only secret given is the read-only GA4 service account; no R2
+# access, no write permission. PUBLIC repository: no figure in the logs, and
+# the artifact can only be opened with a private key kept on the owner's PC. It is
+# deleted right after download (expires after one day anyway).
+on:
+  push:
+    branches: [ttp03/a-analytics]
+    paths: ['.github/ga4-export-request.json']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ga4-history
+  cancel-in-progress: false
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /tests/test_ga4_history.py
+            /tests/conftest.py
+            /.github/ga4-export-request.json
+            /.github/ga4-export-public.pem
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install dependencies + unit tests (no secret here)
+        run: |
+          pip install -q requests cryptography google-auth pytest
+          python -m pytest -q tests/test_ga4_history.py
+      - name: Export (sealed)
+        env:
+          GA4_SA_JSON: ${{ secrets.GA4_SA_JSON }}
+        run: |
+          START=$(jq -er .start .github/ga4-export-request.json)
+          END=$(jq -er .end .github/ga4-export-request.json)
+          python scripts/ga4_history.py export --start "$START" --end "$END" \
+            --pub .github/ga4-export-public.pem --out export.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sealed
+          path: export.bin
+          retention-days: 1
+          if-no-files-found: error
