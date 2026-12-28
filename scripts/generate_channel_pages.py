@@ -2022,6 +2022,7 @@ HOME_RECENTS_COUNT = 20
 # Measured on 01/09/2026: 15 speakers x 3 = 45 rows, 28 046 bytes raw, taking
 # home.json from 40 849 to 69 364 bytes raw / 8 256 to 12 256 bytes gzipped.
 HOME_SPEAKER_RECENTS_COUNT = 3
+HOME_CHANNEL_RECENTS_COUNT = 3   # per channel and per course language
 _HITAT_RE = re.compile(r"HITAT DU JOUR", re.IGNORECASE)
 
 
@@ -2102,6 +2103,8 @@ def build_home_json(
       - speaker_recents = the HOME_SPEAKER_RECENTS_COUNT latest classes of EACH
         speaker (same row shape as recents), because a guest rarely reaches the
         top-20 recents
+      - channel_recents = the HOME_CHANNEL_RECENTS_COUNT latest classes of EACH
+        channel and course language, minus those already in recents, for "Mon fil"
       - stats.channels = channels + speakers count (matches renderStats today)
       - stats.episodes = total episodes across channels
       - every channel AND speaker entry also carries its LAST class
@@ -2179,6 +2182,21 @@ def build_home_json(
     recents_out = []
     for ch, ep in flat[:HOME_RECENTS_COUNT]:
         recents_out.append(_ep_row(ch, ep, _speaker_slug_for(ch["slug"], ep.get("title", ""))))
+
+    # "Mon fil": the 20 recents come from ~11 ravs, so following any other one
+    # showed nothing. The latest classes of EVERY channel, per course language
+    # (a filter must not empty a bilingual rav), minus those already in recents:
+    # the page merges both lists.
+    channel_recents = []
+    taken = {id(ep) for _, ep in flat[:HOME_RECENTS_COUNT]}
+    per_channel = Counter()
+    for ch, ep in flat:
+        key = (ch["slug"], episode_lang(ep, ch))
+        if per_channel[key] >= HOME_CHANNEL_RECENTS_COUNT:
+            continue
+        per_channel[key] += 1
+        if id(ep) not in taken:
+            channel_recents.append(_ep_row(ch, ep, _speaker_slug_for(ch["slug"], ep.get("title", ""))))
 
     # Speakers with >=1 matched episode; repImg = most-recent matched thumbnail.
     speakers_out = []
@@ -2290,6 +2308,7 @@ def build_home_json(
         "speakers": speakers_out,
         "recents": recents_out,
         "speaker_recents": speaker_recents,
+        "channel_recents": channel_recents,
         "spotlight": spotlight,
     }
     Path("home.json").write_text(

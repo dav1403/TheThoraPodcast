@@ -744,6 +744,8 @@
       search_ph:'Rechercher un épisode ou un rav…',
       recents:'Derniers épisodes',
       myfeed:'Mon fil',
+      myfeed_empty:'Aucun cours disponible pour les rabbins que vous suivez.',
+      myfeed_lang:'Aucun cours dans la langue choisie pour les rabbins que vous suivez.',
       listen:'Écouter', playing:'En cours…', loading:'Chargement…',
       no_results:'Aucun épisode trouvé.', no_episodes:'Aucun épisode disponible.', no_channels:'Aucune chaîne disponible.',
       copied:'Lien copié !',
@@ -762,6 +764,8 @@
       search_ph:'Search for an episode or a rabbi…',
       recents:'Latest episodes',
       myfeed:'My feed',
+      myfeed_empty:'No class available from the rabbis you follow.',
+      myfeed_lang:'No class in the selected language from the rabbis you follow.',
       listen:'Listen', playing:'Playing…', loading:'Loading…',
       no_results:'No episodes found.', no_episodes:'No episodes available.', no_channels:'No channels available.',
       copied:'Link copied!',
@@ -780,6 +784,8 @@
       search_ph:'חיפוש פרק או רב…',
       recents:'פרקים אחרונים',
       myfeed:'הפיד שלי',
+      myfeed_empty:'אין שיעורים זמינים מהרבנים שאתם עוקבים אחריהם.',
+      myfeed_lang:'אין שיעורים בשפה שנבחרה מהרבנים שאתם עוקבים אחריהם.',
       listen:'האזן', playing:'מתנגן…', loading:'טוען…',
       no_results:'לא נמצאו פרקים.', no_episodes:'אין פרקים זמינים.', no_channels:'אין ערוצים זמינים.',
       copied:'הקישור הועתק!',
@@ -859,6 +865,7 @@
   let speakers = [];   // [{ slug, name, img }]  (only speakers with >=1 episode)
   let recents  = [];   // [{ slug, ch_name, title, published, thumbnail, audio_url, video_id, url, duration_secs }]
   let speakerRecents = []; // same row shape as `recents`, N latest classes per GUEST speaker
+  let channelRecents = []; // same row shape, N latest classes per channel and language
   let myFeed  = [];    // "Mon fil" rows currently rendered (index = data-fidx)
   let spotlightData = null; // { slug, name, count, description, episodes:[…] } — featured rav (mirrors social Zoom Rabbi)
   // The bar itself (markup, CSS, play/pause, ±15/+30, speed, progress, resume
@@ -1052,13 +1059,25 @@
     const favs = (typeof getFavoriteRavs === 'function') ? getFavoriteRavs() : [];
     if (!favs.length) return null;
     const seen = new Set();
-    myFeed = [].concat(recents, speakerRecents)
+    const byDate = (a, b) => (b.published || '').localeCompare(a.published || '');
+    const rows = [].concat(recents, speakerRecents, channelRecents)
       .filter(ep => favs.indexOf(ep.slug) !== -1 ||
                     (ep.speakerSlug && favs.indexOf(ep.speakerSlug) !== -1))
       .filter(ep => { if (seen.has(ep.url)) return false; seen.add(ep.url); return true; })
-      .sort((a, b) => (b.published || '').localeCompare(a.published || ''))
-      .slice(0, MYFEED_MAX);
-    if (!myFeed.length) return null;
+      .sort(byDate);
+    // The newest class of EVERY followed rav first, then the most recent ones:
+    // a quiet rav is not pushed out by those who publish every day.
+    const heads = favs.map(slug => rows.find(ep => ep.slug === slug || ep.speakerSlug === slug));
+    myFeed = [...new Set(heads.filter(Boolean).concat(rows))]
+      .slice(0, Math.max(MYFEED_MAX, favs.length)).sort(byDate);
+    if (!myFeed.length) {
+      // Followed, but nothing to show: say why instead of staying blank.
+      const empty = document.createElement('div');
+      empty.id = 'myfeed-section';
+      empty.innerHTML = `<div class="section-label">${t('myfeed')}</div><p class="state">`
+        + escapeHtml(t(courseLangFiltering() ? 'myfeed_lang' : 'myfeed_empty')) + '</p>';
+      return empty;
+    }
     const cards = myFeed.map((ep, i) => `
       <div class="recent-card" data-ep-dur="${ep.duration_secs || 0}" data-ep-id="${escapeHtml(ep.video_id || '')}" data-fidx="${i}">
         <img ${imgChain([ep.thumbnail, artThumb(ep.slug), artFull(ep.slug)])} alt=""
@@ -1491,6 +1510,7 @@
           !courseLangFiltering() || sp.count === undefined || courseLangCount(sp, 'count') > 0);
         recents  = (home.recents || []).filter(ep => courseLangKeeps(ep));
         speakerRecents = (home.speaker_recents || []).filter(ep => courseLangKeeps(ep));
+        channelRecents = (home.channel_recents || []).filter(ep => courseLangKeeps(ep));
         spotlightData = home.spotlight || null;
         if (spotlightData) {
           spotlightData = Object.assign({}, spotlightData, {
