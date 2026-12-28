@@ -64,11 +64,11 @@ jobs:
           if [ -n "${{ matrix.source }}" ]; then export TTP_SITE_SOURCE="$PWD/reference"; fi
           python -m pytest tests/browser -n 3 -q --tb=short -rA -p no:cacheprovider 2>&1 | tee result.txt | grep -vE '^PASSED' | tail -150
           exit ${PIPESTATUS[0]}
-      - name: End of a class, 20 times (is a failure occasional?)
-        if: always() && matrix.engine == 'webkit' && matrix.source == ''
+      - name: Two tests that failed once, 15 more times each
+        if: always() && matrix.engine != 'chromium' && matrix.source == ''
         run: |
-          for i in $(seq 20); do python -m pytest tests/browser -q --tb=line -p no:cacheprovider \
-            -k "ga_events_not_multiplied" 2>&1 | tail -1; done | tee repeat.txt
+          for i in $(seq 15); do python -m pytest tests/browser -q --tb=line -p no:cacheprovider \
+            -k "ga_events_not_multiplied or (entry_point and latest)" 2>&1 | tail -1; done | tee repeat.txt
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -81,8 +81,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-        with: {fetch-depth: 0}
+      - uses: actions/checkout@v7      # never the whole history: several GB
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
@@ -91,6 +90,6 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/data" && for f in home.json latest.json search-index.json; do
             curl -fsS "https://thetorahpodcast.net/$f" -o "$RUNNER_TEMP/data/$f"; done
-          git worktree add -q "$RUNNER_TEMP/main" origin/main
-          git worktree add -q "$RUNNER_TEMP/b" 989078e831
+          for v in main:main b:ttp03/b-ux-player; do
+            git fetch -q --depth 1 origin "${v#*:}" && git worktree add -q "$RUNNER_TEMP/${v%%:*}" FETCH_HEAD; done
           python tests/preview/perf_search.py "$RUNNER_TEMP/data" main="$RUNNER_TEMP/main" ttp03b="$RUNNER_TEMP/b" ttp04a="$PWD"

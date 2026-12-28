@@ -17,7 +17,7 @@ from playwright.sync_api import sync_playwright
 from tests.browser import site_harness as H
 
 data = Path(sys.argv[1])
-versions = dict(a.split("=", 1) for a in sys.argv[2:])
+versions = {k: str(Path(v).resolve()) for k, v in (a.split("=", 1) for a in sys.argv[2:])}
 ROUNDS, RATE = 5, 4
 real = {n: (data / n).read_bytes() for n in ("home.json", "latest.json", "search-index.json")}
 TYPE = """async words => {
