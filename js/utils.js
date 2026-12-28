@@ -78,12 +78,18 @@ function _escapeRaw(s) {
 // Written with plain ranges: twice as fast as \p{} on the 42,000 titles.
 var _NORM_DROP = /[\u0300-\u036f\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff'’‘‛ʼʻ`´′"“”„«»″׳״]+/g;
 var _NORM_SPACE = /[\s\-\u2010-\u2015\u05be\ufe58\ufe63\uff0d]+/g;
+// Each step runs only on the titles that need it (plain ASCII and bare Hebrew
+// letters are most of the catalogue): same result, a third less work.
+var _NORM_DROP_ANY = new RegExp(_NORM_DROP.source);
+var _NORM_SPACE_ANY = /[\t-\r\-\u00a0\u05be]| {2}|[\u1680-\uffff]/;
 function searchNorm(s) {
   s = decodeEntities(s).toLowerCase();
-  if (/[^\x00-\x7f]/.test(s)) {
+  if (/[^\x00-\x7f\u05d0-\u05ea]/.test(s)) {
     s = s.normalize('NFD').replace(/œ/g, 'oe').replace(/æ/g, 'ae');
   }
-  return s.replace(_NORM_DROP, '').replace(_NORM_SPACE, ' ').trim();
+  if (_NORM_DROP_ANY.test(s)) s = s.replace(_NORM_DROP, '');
+  if (_NORM_SPACE_ANY.test(s)) s = s.replace(_NORM_SPACE, ' ');
+  return s.trim();
 }
 
 // Adds the normalised title / rav name (`nt`, `nc`) to the rows of
@@ -252,7 +258,7 @@ function buildCarousel(label, items) {
     var title = escapeHtml(isChannel ? (ch.name || ch.slug) : ep.title);
     return '<div class="carousel-card' + (isChannel ? ' is-channel' : '') + '" data-slug="' + escapeHtml(ch.slug) + '"' +
         (ep && ep.video_id ? ' data-ep-id="' + escapeHtml(ep.video_id) + '"' : '') + '>' +
-        '<a href="' + href + '"><img src="' + img + '" alt="" loading="lazy" onerror="this.src=\'artwork/' + escapeHtml(ch.slug) + '.png\'"></a>' +
+        '<a href="' + href + '"><img src="' + img + '" alt="" loading="lazy" onerror="this.onerror=null;this.src=\'artwork/' + escapeHtml(ch.slug) + '.png\'"></a>' +
         '<div class="carousel-card-body">' +
           (isChannel ? '' : '<div class="carousel-card-ch">' + escapeHtml(ch.name || '') + '</div>') +
           '<a class="carousel-card-title" href="' + href + '">' + title + '</a>' +
@@ -1322,6 +1328,22 @@ function homeHeaderStats(home) {
     }).length;
   }
   return { channels: nCh, episodes: nEp, secs: courseLangCount(stats, 'duration_secs') };
+}
+
+// Sum of the real durations of feed entries, for the pages that load the feeds
+// themselves. Same rule as total_duration_secs() in generate_channel_pages.py:
+// 0 (= no hours shown) when more than 1 % of the durations are missing.
+function entriesSecs(entries) {
+  var sum = 0, known = 0;
+  (entries || []).forEach(function (ep) {
+    var v = ep.duration_secs;
+    if (typeof v === 'string' && v.indexOf(':') > 0) {
+      v = v.split(':').reduce(function (n, p) { return n * 60 + Number(p); }, 0);
+    }
+    v = Number(v);
+    if (isFinite(v) && v > 0) { sum += v; known++; }
+  });
+  return known && known >= 0.99 * entries.length ? sum : 0;
 }
 
 // `secs` = sum of the real durations, computed by the generator (home.json

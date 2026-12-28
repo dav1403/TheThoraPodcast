@@ -603,15 +603,10 @@
     });
   }
   function setLang(l) { if (l === lang) return; localStorage.setItem('lang', l); location.reload(); }
-  function renderStats(nCh, nEp) {
+  function renderStats(nCh, nEp, secs) {
     const el = document.getElementById('header-stats');
     if (!el) return;
-    const approxH = Math.round(nEp * 0.75);
-    el.textContent = lang === 'he'
-      ? `${nCh} ערוצים · ${nEp} שיעורים · ~${approxH} שעות`
-      : (lang === 'en'
-        ? `${nCh} rabbis · ${nEp} classes · ~${approxH}h of Torah`
-        : `${nCh} rabbins · ${nEp} cours · ~${approxH}h de Torah`);
+    el.textContent = headerStatsText(nCh, nEp, secs);
   }
   applyLang();
 
@@ -764,11 +759,12 @@
     );
 
     const totalEp = allEpisodes.length;
+    const totalSecs = entriesSecs(allEpisodes.map(x => x.ep));
     const nCh = allData.filter(d => d.entries.length).length;
     // This page never loads the speakers' episodes, so under a filter it can
     // only vouch for the channels — count those alone rather than claim ravs
     // that may have nothing left in the selected language.
-    renderStats(nCh + (courseLangFiltering() ? 0 : speakerCount), totalEp);
+    renderStats(nCh + (courseLangFiltering() ? 0 : speakerCount), totalEp, totalSecs);
 
     renderGrid();
 

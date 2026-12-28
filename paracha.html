@@ -669,15 +669,10 @@ function applyLang() {
   });
 }
 function setLang(l) { if (l === lang) return; localStorage.setItem('lang', l); location.reload(); }
-function renderStats(nCh, nEp) {
+function renderStats(nCh, nEp, secs) {
   const el = document.getElementById('header-stats');
   if (!el) return;
-  const approxH = Math.round(nEp * 0.75);
-  el.textContent = lang === 'he'
-    ? `${nCh} ערוצים · ${nEp} שיעורים · ~${approxH} שעות`
-    : (lang === 'en'
-      ? `${nCh} rabbis · ${nEp} classes · ~${approxH}h of Torah`
-      : `${nCh} rabbins · ${nEp} cours · ~${approxH}h de Torah`);
+  el.textContent = headerStatsText(nCh, nEp, secs);
 }
 applyLang();
 
@@ -1182,10 +1177,11 @@ function selectParacha(slug) {
   }));
 
   const totalEp = globalAllData.reduce((s, {entries}) => s + entries.length, 0);
+  const totalSecs = entriesSecs(globalAllData.flatMap(d => d.entries));
   const nCh = globalAllData.filter(d => d.entries.length).length;
   // Same as themes.html: speakers' episodes are not loaded here, so they are
   // left out of the count as soon as a course-language filter is active.
-  renderStats(nCh + (courseLangFiltering() ? 0 : speakers.length), totalEp);
+  renderStats(nCh + (courseLangFiltering() ? 0 : speakers.length), totalEp, totalSecs);
 
   const sub = document.getElementById('nav-rabbis-submenu');
   if (sub) sub.innerHTML = enabled.map(ch =>

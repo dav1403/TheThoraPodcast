@@ -700,17 +700,13 @@
     dataBySlug = Object.fromEntries(allData.map(d => [d.ch.slug, d]));
 
     const totalEpisodes = channelData.reduce((sum, { entries }) => sum + entries.length, 0);
-    const approxH = Math.round(totalEpisodes * 0.75);
+    const totalSecs = entriesSecs(channelData.flatMap(d => d.entries));
     // Under a course-language filter, only count the ravs who still have a class
     // in that language — otherwise the header would advertise silent rabbis.
     const nRabbis = courseLangFiltering()
       ? [...channelData, ...speakerData].filter(d => d.entries.length).length
       : channels.length + speakers.length;
-    document.getElementById('header-stats').textContent = lang === 'he'
-      ? `${nRabbis} ערוצים · ${totalEpisodes} שיעורים · ~${approxH} שעות`
-      : (lang === 'en'
-        ? `${nRabbis} rabbis · ${totalEpisodes} classes · ~${approxH}h of Torah`
-        : `${nRabbis} rabbins · ${totalEpisodes} cours · ~${approxH}h de Torah`);
+    document.getElementById('header-stats').textContent = headerStatsText(nRabbis, totalEpisodes, totalSecs);
 
     renderGrid();
 
@@ -786,7 +782,7 @@
         <div class="dl-row" data-play="${i}" data-ep-id="${escapeHtml(ep.video_id || '')}">
           <span class="dl-row-num">${i + 1}</span>
           <img class="dl-row-thumb" src="${escapeHtml(ep.thumbnail || ('artwork/' + ep.slug + '.png'))}" alt=""
-               loading="lazy" onerror="this.src='artwork/${escapeHtml(ep.slug)}.png'">
+               loading="lazy" onerror="this.onerror=null;this.src='artwork/${escapeHtml(ep.slug)}.png'">
           <div class="dl-row-body">
             <a class="dl-row-title" href="${escapeHtml(ep.url)}">${escapeHtml(ep.title)}</a>
             <div class="dl-row-meta">${escapeHtml(ep.ch_name)}${ep.duration_secs ? ' · ' + Math.round(ep.duration_secs / 60) + ' min' : ''} · ${formatDate(ep.published)}</div>
