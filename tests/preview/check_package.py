@@ -180,6 +180,8 @@ with sync_playwright() as p:
     code = " ".join(f.read_text("utf-8") for f in [*(HERE / "site").glob("*.html"), *(HERE / "site/js").glob("*.js")]) + " i.ytimg.com "
     seen = sorted(h for h in set(trap.hosts) if h and h in code)
     own = sorted(set(trap.hosts) - set(seen) - {""})
+    # Our own witness counts as finished in WebKit through the proxy: not the site.
+    sent[:] = [u for u in sent if u != "https://temoin.invalid/x"]
     check("aucune requete sortie de ce PC", not sent, sorted(set(sent))[:5])
     check("aucune connexion tentee par le site vers l'exterieur", not seen, seen)
     if own:
