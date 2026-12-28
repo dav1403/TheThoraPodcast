@@ -41,9 +41,12 @@ PROCESSING_MAX = timedelta(hours=48)
 # previous rule (2 misses) could be met within one run, 15 s apart.
 ABSENT_MIN_CHECKS = 3
 ABSENT_MIN_AGE = timedelta(hours=72)
-# After this many "not ready" refusals from yt-dlp, count normal download
-# failures instead (3 attempts, then retried at the next scan).
+# After this many "not ready" checks the recording will probably never exist: it
+# is tried once a week, for ever. Not lost, and no longer a daily cost.
 NOT_READY_MAX_CHECKS = 12
+# Each refusal is a real yt-dlp call: beyond this many per run they take a slot
+# and a pause again, so a series of them cannot look like a robot to YouTube.
+NOT_READY_FREE_PER_RUN = 5
 # An event never started a month after its date is looked at weekly.
 STALE_AFTER = timedelta(days=30)
 
@@ -129,9 +132,14 @@ def next_delay(status: str, checks: int, now: datetime, scheduled: datetime | No
             return min(scheduled - now + timedelta(minutes=15), DAY)
         if now - scheduled > STALE_AFTER:
             return 7 * DAY
+        # Overdue: the wait follows the delay, not the number of past checks. An
+        # event announced months ago has dozens of them and starts late too.
+        return min(max(now - scheduled, HOUR / 2), DAY)
     if status == LIVE:
         return _backoff(checks, 6 * HOUR)
     if status == PROCESSING:
+        if checks > NOT_READY_MAX_CHECKS:
+            return 7 * DAY
         return _backoff(checks, 12 * HOUR)
     if status == ABSENT:
         return DAY

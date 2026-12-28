@@ -156,18 +156,19 @@ def test_ended_live_refused_by_the_downloader_costs_no_slot_then_is_imported(wor
 
 
 def test_endless_refusal_is_bounded_and_the_video_is_never_lost(world, capsys):
-    """12 free checks, then 3 counted failures as for any download, then the
-    regular re-scan: 9 slots over three weeks, and still importable."""
+    """12 checks further and further apart, then one a week: no slot used, no
+    burst of attempts, and still importable (rule changed by TTP-04-B)."""
     world.add("v", "a", duration="PT1H", actualEndTime=world.now)
     world.download_errors["v"] = "This live event has ended."
     for _ in range(40):
         world.run_backfill()
         world.forward(hours=13)
     out = capsys.readouterr().out
-    assert out.count("Giving up on v") == 3 and out.count("Re-queued v") == 6
+    assert "Giving up on v" not in out and "Re-queued v" not in out
+    assert len(world.attempts) <= 16
     assert "v" not in world.processed("a")
     del world.download_errors["v"]
-    world.forward(days=1)
+    world.forward(days=7)
     assert world.run_backfill() == ["v"]
 
 

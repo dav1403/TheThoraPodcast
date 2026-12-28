@@ -46,6 +46,9 @@ def get_video_info(video_id):
     """
     return fetch_video_status(video_id)
 
+NOT_READY = {"n": 0}  # "recording not ready" refusals of this run
+
+
 def handled_count(processed_ids, feed_ids, ch_state):
     """Ids that need no scan: imported, given up, or deferred with a date."""
     return len(set(processed_ids) | set(feed_ids) | availability.waiting_ids(ch_state))
@@ -156,16 +159,16 @@ def backfill_channel(channel_cfg, processed, state):
             audio_url = upload_audio_to_r2(final_path, mp3_filename)
             print("  [" + slug + "] Uploaded -> " + audio_url)
         except Exception as e:
-            waited = (ch_state.get("deferred") or {}).get(video_id) or {}
-            if availability.is_not_ready_error(e) and \
-                    waited.get("checks", 0) < availability.NOT_READY_MAX_CHECKS:
+            if availability.is_not_ready_error(e):
                 rec = availability.defer(ch_state, video_id,
                                          availability.Availability(availability.PROCESSING),
                                          datetime.utcnow())
+                NOT_READY["n"] += 1
+                free = NOT_READY["n"] <= availability.NOT_READY_FREE_PER_RUN
                 print("  [" + slug + "] Recording of " + video_id + " not ready - deferred to "
-                      + rec["next_check"] + " UTC, no slot used.")
+                      + rec["next_check"] + " UTC, " + ("no slot used." if free else "slot used (many refusals)."))
                 save_backfill_state(state)
-                return 0
+                return 0 if free else 1
             health.record_event("failed", slug, video_id, e)
             print("  [" + slug + "] ERROR: " + str(e))
             # Never drop the id silently (incident 30/11/2026: 15 videos lost
@@ -227,6 +230,7 @@ def main():
         return
     budget_remaining = args.budget
     slots_used = 0
+    NOT_READY["n"] = 0
     while budget_remaining > 0:
         if all(is_done(ch["slug"]) for ch in enabled):
             print("All channels fully backfilled.")
