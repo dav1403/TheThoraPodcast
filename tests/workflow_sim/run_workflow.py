@@ -66,6 +66,11 @@ def fill(value, ctx, status="success") -> str:
     return re.sub(r"\$\{\{(.*?)\}\}", one, str(value))
 
 
+def read_env(path: Path) -> dict:
+    """What a step left in $GITHUB_ENV for the next ones (the lease token)."""
+    return dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line) if path.exists() else {}
+
+
 class Sim:
     def __init__(self, tmp: Path, endpoint: str):
         self.tmp, self.endpoint = tmp, endpoint
@@ -117,9 +122,10 @@ class Sim:
             (work / f"feeds/{s}.xml").write_text("<rss/>", encoding="utf-8")
         (work / "processed.json").write_text("{}", encoding="utf-8")
         env = {**self.env(work), **self.job_env({"github": {"ref": "refs/heads/simulation"}})}
+        env["GITHUB_ENV"] = str(work.parent / "runner" / "env")
         for cmd in ("lock acquire --ttl-minutes 5 --wait-minutes 0", "push --root . --init", "lock release"):
-            subprocess.run([sys.executable, "scripts/site_state.py", *cmd.split()], cwd=work, env={**os.environ, **env}, check=True,
-                           stdout=subprocess.DEVNULL)
+            subprocess.run([sys.executable, "scripts/site_state.py", *cmd.split()], cwd=work, check=True,
+                           env={**os.environ, **env, **read_env(Path(env["GITHUB_ENV"]))}, stdout=subprocess.DEVNULL)
 
     def secrets(self) -> dict:
         return {"R2_ENDPOINT_URL": self.endpoint, "R2_ACCESS_KEY_ID": "x", "R2_SECRET_ACCESS_KEY": "x", "R2_BUCKET_NAME": BUCKET,
@@ -163,6 +169,7 @@ class Sim:
                         "GITHUB_OUTPUT": str(out), "GITHUB_ENV": str(runner / "env"), "GITHUB_STEP_SUMMARY": str(runner / "summary")}
             p = subprocess.run(["bash", "-e", "-c", fill(step["run"], ctx, status)], cwd=work, env=step_env, text=True,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+            env.update(read_env(runner / "env"))
             executed.append(name)
             text[name] = p.stdout
             rec["outputs"] = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
