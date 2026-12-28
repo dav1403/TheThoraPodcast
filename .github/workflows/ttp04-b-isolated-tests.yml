@@ -1,0 +1,53 @@
+name: TTP-04-B isolated tests
+
+# Offline checks of the import pipeline, on this branch only: fictional channels,
+# local fake storage, no secret, no deployment, read-only token.
+on:
+  push:
+    branches: [ttp04/b-infrastructure-validation]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ttp04-b-isolated-tests
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Real import dependencies
+        run: pip install -q -r requirements.txt pytest
+      - name: Import, health and ingest tests
+        run: >-
+          python -m pytest -q tests/test_ingest_baseline.py tests/test_video_availability.py
+          tests/test_pipeline_health.py tests/test_ingest_config.py tests/test_ttp04_review.py
+
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test/*.test.mjs
+        working-directory: cloudflare/scheduler
+
+  workflow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install -q -r requirements.txt pyyaml 'moto[server]'
+      - name: Real steps of "Update Podcast Feeds", simulated services
+        run: python tests/workflow_sim/run_workflow.py
