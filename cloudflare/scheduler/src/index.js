@@ -56,8 +56,8 @@ export async function dispatch(job, token, fetchImpl = fetch) {
     },
     body: JSON.stringify({ ref: REF, inputs: job.inputs || {} }),
   });
-  // GitHub answers 204 No Content on success.
-  if (res.status !== 204) {
+  // 204 No Content, or 200 with the run id on recent API versions.
+  if (res.status !== 204 && res.status !== 200) {
     const text = await res.text().catch(() => '');
     throw new Error(`${job.name}: HTTP ${res.status} ${text.slice(0, 300)}`);
   }
