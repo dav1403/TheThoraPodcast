@@ -65,6 +65,63 @@ EXPLORE = [
 ]
 
 
+def none_of(*f):
+    return {"notExpression": {"orGroup": {"expressions": list(f)}}}
+
+
+# Technical criteria only. A country never excludes anything on its own: it is
+# used next to browser, system, screen and source, all of them together.
+TESTS = [
+    {"notExpression": only("hostName", ["thetorahpodcast.net"])},
+    both(only("date", ["20261219"]), only("country", ["Israel"]), only("operatingSystem", ["iOS"]),
+         only("screenResolution", ["390x844"]), only("sessionSource", ["(direct)"])),
+]
+ROBOTS = [
+    only("screenResolution", ["1280x1200", "1600x1600", "1280x1600"]),
+    both(only("country", ["Singapore"]), only("browser", ["Chrome"]), only("operatingSystem", ["Windows"]),
+         only("screenResolution", ["1920x1080"]), only("sessionSource", ["(direct)"])),
+    only("sessionSource", ["aisearchindex.space", "antonyhome.com", "blog2026.online", "gipkd.com", "readlife.net",
+                           "serpcraft.online", "sunblog.asia"]),
+]
+SCENARIOS = {"A": None, "B": none_of(*TESTS), "C": none_of(*TESTS, *ROBOTS)}
+WINDOWS = {
+    "full": None,
+    "nov28": (date(2026, 11, 2), date(2026, 11, 29)), "dec28": (date(2026, 11, 30), date(2026, 12, 27)),
+    "nov27": (date(2026, 11, 1), date(2026, 11, 27)), "dec27": (date(2026, 12, 1), date(2026, 12, 27)),
+}
+
+
+def scenario_specs():
+    """Distinct users cannot be added up: every cut is asked to GA4 under each filter."""
+    out = []
+    for s, flt in SCENARIOS.items():
+        heard = both(PLAY, flt) if flt else PLAY
+        for w, span in WINDOWS.items():
+            cuts = [[], ["operatingSystem"], ["deviceCategory"], ["sessionSource", "sessionMedium"], ["country"]]
+            if w == "full":
+                cuts += [["yearMonth"], ["yearMonth", "operatingSystem"], ["newVsReturning"]]
+            for cut in cuts:
+                name = f"{s}|{w}|{'+'.join(cut) or 'total'}"
+                extra = (span,) if span else ()
+                out.append((f"use|{name}", cut, USE, flt, None, *extra))
+                out.append((f"play|{name}", ["eventName", *cut], LISTEN, heard, None, *extra))
+    # by hour: dateHourMinute only goes back about sixty days
+    out += [
+        ("play_hour", ["dateHour", "eventName", "country", "operatingSystem", "browser", "screenResolution",
+                       "sessionSource", "newVsReturning", "pagePath"], LISTEN, PLAY, None),
+        ("ai_hour", ["dateHour", "landingPage", "country", "operatingSystem", "browser", "screenResolution",
+                     "sessionMedium", "newVsReturning"], USE, AI, None),
+        ("ai_play", ["dateHour", "eventName", "customEvent:rav", "customEvent:ep_title", "country", "operatingSystem"],
+         LISTEN, both(PLAY, AI), g.CUSTOM_DIMS_FROM),
+        ("ai_device", ["operatingSystem", "deviceCategory"], USE, AI, None),
+        ("ai_country", ["country"], USE, AI, None),
+        ("ai_total", [], USE, AI, None),
+        ("ai_play_total", ["eventName"], LISTEN, both(PLAY, AI), None),
+        ("ai_returning", ["newVsReturning"], USE, AI, None),
+    ]
+    return out
+
+
 def body(dims, metrics, flt, start, end):
     b = {"dateRanges": [{"startDate": start.isoformat(), "endDate": end.isoformat()}],
          "dimensions": [{"name": d} for d in dims], "metrics": [{"name": m} for m in metrics]}
@@ -130,7 +187,7 @@ def main(argv=None) -> int:
     try:
         req = json.loads(Path(a.request).read_text(encoding="utf-8"))
         start, end = date.fromisoformat(req["start"]), date.fromisoformat(req["end"])
-        specs = {"explore": lambda: EXPLORE}[req["set"]]()
+        specs = {"explore": lambda: EXPLORE, "scenarios": scenario_specs}[req["set"]]()
         import stats_sources as src
         session = src._ga_session()
         data = collect(session, src.ga4_property(session), specs, start, end)

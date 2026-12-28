@@ -48,3 +48,28 @@ def test_cloudflare_hours_hold_no_file_name():
     rows = c.cloudflare_hours([date(2026, 12, 1)], fetch, core)
     assert rows == [["H1", 4, 2], ["H2", 1, 1], ["2026-12-01 kept", 2, 2]]
     assert "vid" not in str(rows) and core.downloads_from_hourly is before
+
+
+def test_scenarios_nest_and_never_exclude_a_whole_country():
+    specs = c.scenario_specs()
+    names = [x[0] for x in specs]
+    assert len(set(names)) == len(names)
+    for name, dims, metrics, *_ in specs:
+        assert len(dims) <= 9 and len(metrics) <= 10, name
+    b = c.SCENARIOS["B"]["notExpression"]["orGroup"]["expressions"]
+    full = c.SCENARIOS["C"]["notExpression"]["orGroup"]["expressions"]
+    assert c.SCENARIOS["A"] is None and full[:len(b)] == b and len(full) > len(b)
+    for rule in full:
+        assert rule.get("filter", {}).get("fieldName") != "country"
+        if "country" in str(rule):
+            assert len(rule["andGroup"]["expressions"]) >= 4
+
+
+def test_scenario_windows_are_equal_and_sent_to_the_api():
+    span = {k: (v[1] - v[0]).days + 1 for k, v in c.WINDOWS.items() if v}
+    assert span == {"nov28": 28, "dec28": 28, "nov27": 27, "dec27": 27}
+    assert c.WINDOWS["nov28"][0].weekday() == c.WINDOWS["dec28"][0].weekday() == 0
+    s = session()
+    out = c.collect(s, "properties/0", c.scenario_specs(), date(2026, 4, 21), date(2026, 12, 27), log=lambda m: None)
+    by = {r["report"]: r for r in out["reports"]}
+    assert by["use|C|nov28|total"]["start"] == "2026-11-02" and by["use|C|full|total"]["start"] == "2026-04-21"
