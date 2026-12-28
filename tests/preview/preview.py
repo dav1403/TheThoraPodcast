@@ -12,6 +12,9 @@ serve   serves <dir>. The files stay what production would publish; the isolatio
         is applied to what leaves the server:
           - Content-Security-Policy: the browser refuses any other host, so no
             GA4, R2, form, import, social network or third-party API;
+          - <link rel="preconnect"> is removed: its purpose is to open a connection
+            to Google, R2 or Sefaria as soon as the page loads (precaution: none was
+            seen in an automated Chrome);
           - gtag() only fills `window.__ga` (read it in the console);
           - every class sound becomes a local test tone of the real duration;
           - X-Robots-Tag noindex, and a strip on each page naming the version.
@@ -275,6 +278,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _page(self, s: str) -> str:
         s = self._local_sound(s)
         s = re.sub(r'<script async src="https://www\.googletagmanager\.com/[^"]*"></script>', "", s)
+        s = re.sub(r'<link rel="(?:preconnect|dns-prefetch)"[^>]*>', "", s)
         i = self.info
         strip = (f'PRÉPRODUCTION · {i["ref"]} · {i["sha"][:10]} · données du {i["data"]}'
                  f'{" · CATALOGUE PARTIEL" if i.get("partial") else ""}'
@@ -352,6 +356,45 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                      "Content-Security-Policy": csp, **extra}.items():
             self.send_header(k, str(v))
         self.end_headers()
+
+
+class Trap(threading.Thread):
+    """Lets nothing through and writes down who was called.
+    Chromium: every host name is resolved to it. WebKit, Firefox: it is their proxy."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self.sock.getsockname()[1]}"
+        self.hosts: list = []
+        self.start()
+
+    def launch(self, engine):
+        if engine == "chromium":
+            return {"args": ["--autoplay-policy=no-user-gesture-required", "--host-resolver-rules=MAP * "
+                             + self.url[7:] + ", EXCLUDE 127.0.0.1"]}
+        return {"proxy": {"server": self.url, "bypass": "127.0.0.1"}}
+
+    def run(self):
+        while True:
+            c, _ = self.sock.accept()
+            threading.Thread(target=self._one, args=(c,), daemon=True).start()
+
+    def _one(self, c):
+        with c:
+            try:
+                c.settimeout(5)
+                data = c.recv(4096)
+                if data[:1] != b"G" and data[:1] != b"C":       # TLS hello (its name is in clear) or a silent connection
+                    name = re.search(rb"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}", data)
+                    self.hosts.append(name[0].decode() if name else "connexion sans nom")
+                    return
+                line = data.split(b"\r\n")[0].decode("latin-1").split(" ")
+                if len(line) > 1:
+                    self.hosts.append(re.sub(r"^https?://|[:/].*$", "", line[1]))
+                c.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
 
 
 class Server(http.server.ThreadingHTTPServer):

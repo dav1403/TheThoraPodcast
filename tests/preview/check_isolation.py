@@ -1,4 +1,4 @@
-"""py tests/preview/check_isolation.py <dir> : opens each kind of page of a built
+"""py tests/preview/check_isolation.py <dir> [--offline] : opens each kind of page of a built
 preview and fails if anything leaves this PC or if a real sound is reachable."""
 import json
 import sys
@@ -11,8 +11,8 @@ from playwright.sync_api import sync_playwright
 sys.path.insert(0, str(Path(__file__).parent))
 import preview as P
 
-site = Path(sys.argv[1])
-srv = P.make_server(site)
+site, offline = Path(sys.argv[1]), "--offline" in sys.argv
+srv = P.make_server(site, offline=offline)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{srv.server_port}"
 latest = json.loads((site / "latest.json").read_text("utf-8"))["episodes"]
@@ -23,7 +23,8 @@ pages = ["index.html", "rabbins.html", "derniers-cours.html", "mes-favoris.html"
          "contact.html", "espace-rav.html", "embed.html?slug=" + rav, rav + ".html", ep["url"].lstrip("/")]
 bad, res = [], {}
 with sync_playwright() as p:
-    b = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+    trap = P.Trap()
+    b = p.chromium.launch(**trap.launch("chromium"))
     for path in pages:
         c = b.new_context(viewport={"width": 390, "height": 844})
         q = c.new_page()
@@ -58,6 +59,9 @@ with sync_playwright() as p:
             if "PASSED" in res["refused"].values():
                 bad.append(("refused", res["refused"]))
         c.close()
+res["connections"] = {h: trap.hosts.count(h) for h in sorted(set(trap.hosts))}
+if set(res["connections"]) - ({"i.ytimg.com"} if not offline else set()):
+    bad.append(("connections", res["connections"]))
 print(json.dumps(res, ensure_ascii=False, indent=1))
 print("ISOLATION", "KO" if bad else "OK", bad)
 sys.exit(bool(bad))

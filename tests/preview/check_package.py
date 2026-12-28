@@ -44,11 +44,10 @@ RESULT = {"index.html": ("#search", "#search-results a.search-result"),
 
 with sync_playwright() as p:
     opt = {"executable_path": a.navigateur} if a.navigateur else {}
-    if a.moteur == "chromium":
-        opt["args"] = ["--autoplay-policy=no-user-gesture-required"]
     if a.moteur == "firefox":
         opt["firefox_user_prefs"] = {"media.autoplay.default": 0}
-    br = getattr(p, a.moteur).launch(**opt)
+    trap = serveur.Trap()
+    br = getattr(p, a.moteur).launch(**trap.launch(a.moteur), **opt)
     dev = dict(p.devices[a.appareil]) if a.appareil else {"viewport": {"width": 390, "height": 844}}
     dev.pop("default_browser_type", None)
     blocked, sent, errs = set(), [], []
@@ -75,6 +74,15 @@ with sync_playwright() as p:
     def playing(q, after=0):
         return until(q, f"!!{A} && !{A}.paused && !{A}.seeking && {A}.currentTime > {after}")
 
+    # Witness: the trap must see a call, or its silence would prove nothing.
+    q = new()
+    q.route("**/temoin", lambda r: r.fulfill(content_type="text/html", body='<img src="https://temoin.invalid/x">'))
+    q.goto(B + "/temoin")
+    until(q, "false", 1)
+    check("temoin : le piege voit une connexion", "temoin.invalid" in trap.hosts)
+    q.context.close()
+    trap.hosts.clear()
+
     q = new()
     pages = ["index", "rabbins", "derniers-cours", "mes-favoris", "reglages", "themes", "paracha", "bein-hametsarim", "daf-hayomi",
              "embed.html?slug=rav-demo-alef", "rav-demo-alef", "rav-demo-bet", "rav-invite-demo"]
@@ -83,12 +91,13 @@ with sync_playwright() as p:
     rows = json.loads((HERE / "site/search-index.json").read_text("utf-8"))
     url = {r["t"]: "/" + r["u"].lstrip("/") for r in rows if r["c"] == "Rav Démo Alef"}
     first, second = list(url)[:2]
+    wrong = []
     for x in pages + [url[first]]:
         r = q.goto(f"{B}/{x.lstrip('/')}")
         q.wait_for_timeout(500)
         if r.status != 200 or q.locator("#preview-strip").count() != 1:
-            bad.append(x)
-    check(f"{len(pages) + 1} pages ouvertes, bandeau present", not bad, bad or "")
+            wrong.append(x)
+    check(f"{len(pages) + 1} pages ouvertes, bandeau present", not wrong, wrong or "")
 
     q.goto(B + "/index.html")
     sw = q.evaluate("""() => !navigator.serviceWorker ? 'absent' : Promise.race([navigator.serviceWorker.ready.then(() => 'actif'),
@@ -160,13 +169,21 @@ with sync_playwright() as p:
     for lang in ("fr", "he"):
         q.evaluate("l => TTPPrefs.set('courseLang', l)", lang)
         q.goto(B + "/index.html")
+        until(q, "!!document.getElementById('search-results')")     # typed earlier, the text waits for the next key
         q.fill("#search", "demo" if lang == "fr" else "דמו")
         q.wait_for_timeout(800)
         langs[lang] = q.locator("#search-results a.search-result").count()
     check("filtre de langue, francais puis hebreu", min(langs.values()) > 0, langs)
 
     check("aucune erreur JavaScript", not errs, errs[:3])
+    # A browser also calls its own services (updates...): told apart by the hosts named in the site.
+    code = " ".join(f.read_text("utf-8") for f in [*(HERE / "site").glob("*.html"), *(HERE / "site/js").glob("*.js")]) + " i.ytimg.com "
+    seen = sorted(h for h in set(trap.hosts) if h and h in code)
+    own = sorted(set(trap.hosts) - set(seen) - {""})
     check("aucune requete sortie de ce PC", not sent, sorted(set(sent))[:5])
+    check("aucune connexion tentee par le site vers l'exterieur", not seen, seen)
+    if own:
+        print("Appels propres au navigateur, bloques eux aussi :", ", ".join(own))
     print("Adresses exterieures demandees par le code et refusees par le navigateur :",
           ", ".join(sorted(blocked)) or "aucune")
     br.close()

@@ -36,7 +36,7 @@ SPEAKER = {"slug": "rav-invite-demo", "name": "Rav Invité Démo", "language": "
 FR = ["La Émouna au quotidien", "Emouna et confiance", "Le bita'hon en période difficile", "Bita’hon : une définition",
       "Bitahon et effort", "Bita-hon, écrit avec un trait d'union", "L'amour du prochain", "L’amour de l'étude",
       "Roch Hachana : le sens du jour", "Roch-Hachana, écrit avec un trait d'union", "Paracha Vayehi : la bénédiction",
-      "Parachat Chemot, premier cours", "Paracha Noa'h et le déluge", "Lekh-Lekha : partir", "Chabbat : les bougies",
+      "Parachat Chemot, premier cours", "Paracha Noah et le déluge", "Lekh-Lekha : partir", "Chabbat : les bougies",
       "Halakha : le lavage des mains", "Daf Hayomi Berakhot 5", "Daf Hayomi Chabbat 12", "Le couple et l'écoute",
       "Éducation : parler à ses enfants", "Bein Hametsarim : les trois semaines", "Tou Bichvat et les fruits",
       "Peut-être demain ? Cours sur la paresse", "Cœur et raison", "Peut-on tout dire ? (questions & réponses)",
@@ -45,6 +45,10 @@ HE = ["אמונה פשוטה", "חיזוק באֱמוּנָה", "ביטחון ב
       "ראש־השנה, עם מקף עברי", "פרשת ויחי: הברכה", "פרשת שמות, שיעור ראשון", "פרשת לך-לך", "הלכות שבת: הדלקת נרות",
       "דף היומי ברכות ה", "דף היומי שבת יב", "שלום בית והקשבה", "מאמר חז״ל על הענווה", "מאמר חז\"ל על השמחה",
       "בין המצרים: שלושת השבועות", "חינוך ילדים", "אהבת ישראל", "כותרת ארוכה מאוד כדי לבדוק שהכרטיס והנגן חותכים אותה כראוי"]
+# Same labels as the real catalogue, or Themes would be empty.
+TAGS = {"Emouna": "mouna confiance bita אמונה באֱ ביטחון בִּטָּ", "Paracha": "parach lekh פרשת", "Chabbat": "chabbat : שבת:",
+        "Halakha": "halakha הלכות", "Daf Hayomi": "daf דף", "Mariage & Famille": "couple enfants בית ילדים",
+        "Roch Hachana & Yom Kippour": "hachana השנה", "Moussar": "amour paresse raison dire ענווה שמחה אהבת", "Etude de Torah": "étude"}
 DURATIONS = [180, 600, 1260, 2700, 3900, 240, 960, 5400]
 MP3 = {0: 180, 1: 360}          # the two newest classes of the first rav are true MP3 files
 
@@ -78,7 +82,7 @@ def catalogue(out: Path) -> dict:
             seconds[file] = secs
             rows.append({"video_id": vid, "title": title, "description": f"Cours fictif n° {i + 1}, écrit pour les essais.",
                          "published": (day - timedelta(days=3 * i)).isoformat(), "duration_secs": secs, "file_size": secs * 1000,
-                         "audio_url": f"https://audio.invalid/{file}", "thumbnail": f"/vignettes/{slug}.jpg", "tags": []})
+                         "audio_url": f"https://audio.invalid/{file}", "thumbnail": f"/vignettes/{slug}.jpg", "tags": [t for t, words in TAGS.items() if any(w in title.lower() for w in words.split() if w != ":")]})
             if c == 0 and i in MP3:
                 (out / "son").mkdir(exist_ok=True)
                 from preview import tone, RATE
