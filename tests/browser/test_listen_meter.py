@@ -12,6 +12,9 @@ from .test_player_resume import ID, ID2, SAVED, play_from, seed, seek, wait_play
 METER = Path(__file__).with_name("listen_meter_reference.js").read_text(encoding="utf-8")
 WIRING = """
 window.__sent = [];
+window.__log = [];
+for (const ev of ['play', 'playing', 'pause', 'waiting', 'seeking', 'ratechange', 'ended', 'stalled', 'error'])
+  document.addEventListener(ev, e => __log.push([ev, Math.round(performance.now()), e.target.currentTime, e.target.playbackRate]), true);
 document.addEventListener('DOMContentLoaded', () => {
   const m = TTPListenMeter.create({ now: () => performance.now() / 1000, send: (n, p) => __sent.push([n, p]) });
   let src = '', last = 0;
@@ -55,7 +58,8 @@ def test_seconds_follow_the_clock_not_the_speed(metered, base, speed):
     t0 = metered.evaluate("performance.now()")
     metered.wait_for_timeout(4000)
     metered.click("#ttp-play-btn")
-    metered.wait_for_function("__sent.some(e => e[0] === 'audio_listen')", timeout=5000)
+    metered.wait_for_timeout(300)
+    assert sent(metered, "audio_listen"), metered.evaluate("__log")
     real = (metered.evaluate("performance.now()") - t0) / 1000
     rows = sent(metered, "audio_listen")
     listened, content = sum(r["listen_s"] for r in rows), sum(r["content_s"] for r in rows)
