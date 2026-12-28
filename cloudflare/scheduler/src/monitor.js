@@ -169,6 +169,11 @@ export function evaluate(input, previous, config = {}) {
   const { now } = input;
   const iso = new Date(now).toISOString();
   const state = JSON.parse(JSON.stringify(previous && previous.version === 1 ? previous : emptyState()));
+  // An empty list, or one older than what was already seen, is a wrong answer of
+  // GitHub, not an observation: it must neither alert nor reassure.
+  const newest = max((input.runs || []).map((r) => t(r.created_at)));
+  if (input.runs && (!Number.isFinite(newest) || newest < t(state.newest_run))) input = { ...input, runs: null };
+  else if (input.runs) state.newest_run = new Date(newest).toISOString();
   const { findings, seen, stopped } = check(input, cfg);
   const notifications = [];
 
