@@ -479,7 +479,7 @@
 
   function setSpeed(rate) {
     currentSpeed = rate;
-    localStorage.setItem('playbackSpeed', rate);
+    try { localStorage.setItem('playbackSpeed', rate); } catch (_) {}
     playerAudio.playbackRate = rate;
   }
   const SPEEDS = [1, 1.25, 1.5, 2];
@@ -505,20 +505,11 @@
     playerArt.src           = ep.thumbnail || `artwork/thumb/${slug}.webp`;
     playerAudio.src         = ep.audio_url;
     playerAudio.playbackRate = currentSpeed;
-    const saved = parseInt(localStorage.getItem('resume_' + ep.video_id) || '0');
-    if (saved > 5) {
-      playerAudio.addEventListener('loadedmetadata', () => { playerAudio.currentTime = saved; }, { once: true });
-    }
-    playerAudio.play();
+    playerAudio.play();      // TTPPlayer (js/utils.js) goes back to the saved position
     playerEl.classList.remove('hidden');
   }
 
-  playerAudio.addEventListener('timeupdate', () => {
-    if (currentEpId && playerAudio.currentTime > 5)
-      localStorage.setItem('resume_' + currentEpId, Math.floor(playerAudio.currentTime));
-  });
   playerAudio.addEventListener('ended', () => {
-    if (currentEpId) localStorage.removeItem('resume_' + currentEpId);
     currentEpId = null;
     if (activeBtn) { activeBtn.classList.remove('playing'); activeBtn.innerHTML = playIcon() + ' ' + t('listen'); activeBtn = null; }
   });

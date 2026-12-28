@@ -13,6 +13,7 @@ import os
 import shutil
 import sys
 import threading
+import time
 import wave
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -62,6 +63,7 @@ def build_site(out: Path, source: Path = ROOT) -> Path:
 class _Handler(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     wav = b""
+    audio_delay = 0.0       # slow network, set by a test
 
     def log_message(self, *args):
         pass
@@ -75,6 +77,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
     def _respond(self, body: bool):
         path = unquote(urlsplit(self.path).path)
         if path.startswith("/__audio__/"):
+            time.sleep(self.audio_delay)
             if "missing" in path:
                 return self._send(404, b"", "text/plain", body)
             data, start, status = self.wav, 0, 200

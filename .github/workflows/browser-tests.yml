@@ -36,6 +36,7 @@ jobs:
           - {name: Chromium Pixel 7 (emulated), engine: chromium, device: 'Pixel 7', source: ''}
           - {name: 'Reference: main in Chromium (failures expected)', engine: chromium, device: '', source: main}
           - {name: 'Reference: main in WebKit iPhone 13 (failures expected)', engine: webkit, device: 'iPhone 13', source: main}
+          - {name: 'Reference: main in Firefox (failures expected)', engine: firefox, device: '', source: main}
     env:
       TTP_ENGINE: ${{ matrix.engine }}
       TTP_DEVICE: ${{ matrix.device }}

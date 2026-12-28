@@ -44,8 +44,13 @@ def stored(page, vid=ID):
 
 
 def wait_playing(page):
-    page.wait_for_function("TTPPlayer.audio() && !TTPPlayer.audio().paused && TTPPlayer.audio().currentTime > 0"
-                           " && !TTPPlayer.audio().seeking", timeout=8000)
+    try:
+        page.wait_for_function("TTPPlayer.audio() && !TTPPlayer.audio().paused && TTPPlayer.audio().currentTime > 0"
+                               " && !TTPPlayer.audio().seeking", timeout=8000)
+    except Exception as exc:
+        raise AssertionError("not playing: " + str(page.evaluate("""() => { const a = TTPPlayer.audio(); return a && {
+            paused: a.paused, t: a.currentTime, ready: a.readyState, net: a.networkState, seeking: a.seeking,
+            error: a.error && a.error.message, src: a.currentSrc.slice(-24), rate: a.playbackRate }; }"""))) from exc
     page.wait_for_timeout(500)
 
 
