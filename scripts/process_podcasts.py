@@ -35,6 +35,7 @@ from feeds_util import (PODCAST_NS, itunes_image_url, plain_text, podcast_guid,
 import channel_errors
 import video_availability as availability
 import pipeline_health as health
+from ingest_config import ingest_enabled
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -1134,6 +1135,21 @@ def process_channel(channel_cfg: dict, processed: dict, budget: int = 5) -> int:
 # Entry point
 # ---------------------------------------------------------------------------
 
+def refresh_feed_only(channel_cfg: dict) -> None:
+    """Suspended channel ("ingest": false): no new video is looked for, the feed
+    is written again from the episodes already there. Never fails the run."""
+    slug = channel_cfg["slug"]
+    feed_path = FEEDS_DIR / f"{slug}.xml"
+    print(f"\nChannel: {slug} - import suspended, existing episodes kept.")
+    entries = load_feed_entries(feed_path)
+    if not entries:
+        return
+    try:
+        build_rss_feed(channel_cfg, get_channel_info(channel_cfg["youtube_channel_id"]), entries, feed_path)
+    except Exception as e:  # e.g. the YouTube channel is gone: the feed stays as it is
+        print(f"  Feed left unchanged: {e}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--budget", type=int, default=5,
@@ -1166,7 +1182,13 @@ def main():
     errors = []
     channel_errors.reset()
     health.events_path().unlink(missing_ok=True)
+    active = []
     for ch in channels:
+        if ingest_enabled(ch):
+            active.append(ch)
+        elif ch.get("enabled", True) and ch.get("source") != "rss":
+            refresh_feed_only(ch)
+    for ch in active:
         if budget_remaining <= 0:
             print(f"\nBudget exhausted — skipping remaining channels.")
             break

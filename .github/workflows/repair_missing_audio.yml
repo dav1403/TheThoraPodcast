@@ -119,7 +119,10 @@ jobs:
           GITHUB_REPO:     ${{ github.repository }}
           PIPELINE_SCHEDULED: ${{ github.event.inputs.scheduled }}
         run: |
-          python scripts/pipeline_gate.py check --observed-out "$RUNNER_TEMP/gate-observed.json" \
+          # Channels whose import is switched off ("ingest": false) are not a reason to run.
+          python scripts/ingest_config.py filter --out "$RUNNER_TEMP/channels.ingest.json" \
+            && python scripts/pipeline_gate.py check --channels "$RUNNER_TEMP/channels.ingest.json" \
+              --observed-out "$RUNNER_TEMP/gate-observed.json" \
             || echo "run=true" >> "$GITHUB_OUTPUT"
 
       - name: Widen to the whole SOURCE tree (state and generated outputs excluded)
@@ -150,6 +153,10 @@ jobs:
             fi
             exit 1
           fi
+
+      - name: Check the import settings ("ingest" must be true or false)
+        if: steps.gate.outputs.run != 'false'
+        run: python scripts/ingest_config.py check
 
       - name: Set up Deno (for yt-dlp EJS n-challenge solver)
         if: steps.gate.outputs.run != 'false'
@@ -228,7 +235,7 @@ jobs:
 
       - name: Sync external RSS channels
         if: steps.gate.outputs.run != 'false'
-        run: python scripts/sync_rss_channels.py
+        run: python scripts/ingest_config.py run -- python scripts/sync_rss_channels.py
 
       - name: Bootstrap new channels (backfill last 10 episodes if feed missing)
         if: steps.gate.outputs.run != 'false'
@@ -243,7 +250,7 @@ jobs:
           R2_PUBLIC_URL:        ${{ secrets.R2_PUBLIC_URL }}
         run: |
           touch processed.json
-          python scripts/ci_bootstrap_all.py
+          python scripts/ingest_config.py run -- python scripts/ci_bootstrap_all.py
 
       - name: Run podcast update (new episodes)
         if: steps.gate.outputs.run != 'false'
@@ -312,7 +319,7 @@ jobs:
           TITLE_RESYNC_SLICE:       '250'
           TITLE_RESYNC_MAX_RENAMES: '50'
         run: |
-          python scripts/title_resync.py || echo "WARNING - title resync failed, continuing"
+          python scripts/ingest_config.py run -- python scripts/title_resync.py || echo "WARNING - title resync failed, continuing"
 
       - name: Tag untagged episodes with AI themes
         if: steps.gate.outputs.run != 'false'

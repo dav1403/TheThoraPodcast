@@ -14,6 +14,7 @@ from process_podcasts import (
 import backfill_rules as rules
 import video_availability as availability
 import pipeline_health as health
+from ingest_config import ingest_enabled
 
 BACKFILL_STATE_FILE = Path("backfill_state.json")
 RESCAN_DAYS = rules.RESCAN_DAYS  # re-scan channel for new videos after this many days
@@ -208,7 +209,8 @@ def main():
     channels = json.loads(Path("channels.json").read_text())
     processed = load_processed()
     state = load_backfill_state()
-    enabled = [ch for ch in channels if ch.get("enabled", True) and ch.get("source") != "rss"]
+    enabled = [ch for ch in channels if ch.get("enabled", True) and ch.get("source") != "rss"
+               and ingest_enabled(ch)]
     feed_ids = {ch["slug"]: {e["video_id"] for e in load_feed_entries(FEEDS_DIR / (ch["slug"] + ".xml"))}
                 for ch in enabled}
     def is_done(slug):

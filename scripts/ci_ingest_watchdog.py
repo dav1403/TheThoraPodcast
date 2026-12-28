@@ -73,6 +73,10 @@ def count_pending() -> int:
     state = load_json(Path("backfill_state.json"), {})
     if not isinstance(state, dict):
         return 0
+    # Import switched off ("ingest": false): nothing is expected from them.
+    channels = load_json(Path("channels.json"), [])
+    suspended = {c.get("slug") for c in channels if isinstance(c, dict) and c.get("ingest", True) is False}
+    state = {slug: ch for slug, ch in state.items() if slug not in suspended}
     counts = {}
     for slug, ch in state.items():
         # entries.json is only needed for the yt_video_count term
