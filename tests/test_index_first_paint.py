@@ -183,13 +183,14 @@ def _eval_header_stats(home: dict, pref: str) -> dict:
         + _fn_src("headerStatsText")
         + "var home = " + json.dumps(home, ensure_ascii=False) + ";\n"
         "var s = homeHeaderStats(home);\n"
-        "console.log(JSON.stringify({ s: s, text: headerStatsText(s.channels, s.episodes) }));\n"
+        "console.log(JSON.stringify({ s: s, text: headerStatsText(s.channels, s.episodes, s.secs) }));\n"
     )
     return json.loads(_run_node(script))
 
 
 _HOME = {
-    "stats": {"channels": 4, "episodes": 100, "episodes_fr": 70, "episodes_he": 30},
+    "stats": {"channels": 4, "episodes": 100, "episodes_fr": 70, "episodes_he": 30,
+              "duration_secs": 180000, "duration_secs_fr": 108000, "duration_secs_he": 72000},
     "channels": [
         {"slug": "a", "count": 60, "count_fr": 60, "count_he": 0},
         {"slug": "b", "count": 30, "count_fr": 0, "count_he": 30},
@@ -203,20 +204,28 @@ _HOME = {
 
 def test_unfiltered_header_keeps_the_baked_totals():
     out = _eval_header_stats(_HOME, "all")
-    assert out["s"] == {"channels": 4, "episodes": 100}
-    assert out["text"] == "4 rabbins · 100 cours · ~75h de Torah"
+    assert out["s"] == {"channels": 4, "episodes": 100, "secs": 180000}
+    assert out["text"] == "4 rabbins · 100 cours · ~50h de Torah"
 
 
 def test_hebrew_filter_drops_the_ravs_with_nothing_left():
     """`b` teaches in Hebrew, `a` and `s1` do not, `s2` has no per-language
     count and is kept rather than wrongly hidden."""
     out = _eval_header_stats(_HOME, "he")
-    assert out["s"] == {"channels": 2, "episodes": 30}
+    assert out["s"] == {"channels": 2, "episodes": 30, "secs": 72000}
 
 
 def test_french_filter():
     out = _eval_header_stats(_HOME, "fr")
-    assert out["s"] == {"channels": 3, "episodes": 70}
+    assert out["s"] == {"channels": 3, "episodes": 70, "secs": 108000}
+
+
+def test_no_hours_without_real_durations():
+    """home.json older than duration_secs, or too many unknown durations: the
+    header must not fall back on an estimate."""
+    old = {**_HOME, "stats": {"channels": 4, "episodes": 100, "episodes_fr": 70, "episodes_he": 30}}
+    assert _eval_header_stats(old, "all")["text"] == "4 rabbins · 100 cours"
+    assert _eval_header_stats(old, "fr")["text"] == "3 rabbins · 70 cours"
 
 
 def test_rule_runs_on_the_committed_home_json():

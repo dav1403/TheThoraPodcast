@@ -1317,16 +1317,20 @@ function homeHeaderStats(home) {
       return sp.count === undefined || courseLangCount(sp, 'count') > 0;
     }).length;
   }
-  return { channels: nCh, episodes: nEp };
+  return { channels: nCh, episodes: nEp, secs: courseLangCount(stats, 'duration_secs') };
 }
 
-function headerStatsText(nCh, nEp) {
-  var totalH = Math.round(nEp * 0.75);
+// `secs` = sum of the real durations, computed by the generator (home.json
+// stats.duration_secs). Missing = no hours shown, never an estimate.
+function headerStatsText(nCh, nEp, secs) {
+  var totalH = Math.round((secs || 0) / 3600);
   var lang = window.TTPPrefs.uiLang();
-  return lang === 'he'
-    ? nCh + ' ערוצים · ' + nEp + ' שיעורים · ~' + totalH + ' שעות'
-    : (lang === 'en' ? nCh + ' rabbis · ' + nEp + ' classes · ~' + totalH + 'h of Torah'
-                     : nCh + ' rabbins · ' + nEp + ' cours · ~' + totalH + 'h de Torah');
+  var hours = !totalH ? '' : ' · ~' + totalH +
+    (lang === 'he' ? ' שעות' : (lang === 'en' ? 'h of Torah' : 'h de Torah'));
+  return (lang === 'he'
+    ? nCh + ' ערוצים · ' + nEp + ' שיעורים'
+    : (lang === 'en' ? nCh + ' rabbis · ' + nEp + ' classes'
+                     : nCh + ' rabbins · ' + nEp + ' cours')) + hours;
 }
 
 // Auto-load header stats if #header-stats exists and isn't already populated.
@@ -1349,7 +1353,7 @@ function _loadHeaderStats() {
     // Generated pages bake their own figure via applyLang(); if they won the
     // race meanwhile, do not overwrite it with the site-wide numbers.
     if (!s || el.textContent.trim()) return;
-    el.textContent = headerStatsText(s.channels, s.episodes);
+    el.textContent = headerStatsText(s.channels, s.episodes, s.secs);
   });
 }
 

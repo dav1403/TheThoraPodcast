@@ -732,6 +732,40 @@ def iso_duration(secs) -> str:
     return "PT" + (f"{h}H" if h else "") + (f"{m}M" if m else "") + (f"{sec}S" if sec else "")
 
 
+def duration_secs(ep: dict) -> int:
+    """Duration of a class in seconds: 1801, "1801", "30:01" or "1:02:03".
+
+    0 when it is missing or unusable, never a guess."""
+    v = ep.get("duration_secs")
+    if isinstance(v, bool) or v is None:
+        return 0
+    try:
+        if isinstance(v, str) and ":" in v:
+            secs = 0
+            for part in v.strip().split(":"):
+                secs = secs * 60 + int(part)
+        else:
+            secs = int(float(v))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return max(0, secs)
+
+
+# Below this share of classes with a known duration, a total would mislead.
+MIN_DURATION_COVERAGE = 0.99
+
+
+def total_duration_secs(episodes: list[dict]) -> int:
+    """Sum of the real durations; 0 (= show no hours) when too many are missing.
+
+    Replaces `number of classes x 0.75 h`, which announced 31,618 h for 24,529."""
+    secs = [duration_secs(ep) for ep in episodes]
+    known = sum(1 for s in secs if s > 0)
+    if not secs or known < MIN_DURATION_COVERAGE * len(secs):
+        return 0
+    return sum(secs)
+
+
 def fmt_dur(secs):
     if not secs or int(secs) <= 0:
         return ""
@@ -1397,9 +1431,7 @@ def render_page(ch: dict, entries: list, all_channels: list,
     const epCount = document.getElementById('ep-count');
     if (epCount) epCount.textContent = I18N[lang].ep_count({ep_count});
     const statsEl = document.getElementById('header-stats');
-    if (statsEl) statsEl.textContent = lang === 'he'
-      ? `{site_channels} ערוצים · {site_episodes} שיעורים · ~{site_hours} שעות`
-      : `{site_channels} rabbins · {site_episodes} cours · ~{site_hours}h de Torah`;
+    if (statsEl) statsEl.textContent = headerStatsText({site_channels}, {site_episodes}, {site_hours} * 3600);
   }}
   function filterDur(btn) {{
     document.querySelectorAll('.dur-btn').forEach(b => b.classList.remove('active'));
@@ -2088,8 +2120,11 @@ def build_home_json(
     # with 1 648 classes shows 515 to a French speaker). count_fr + count_he ==
     # count, always — detect_lang() only ever returns "fr" or "he".
     channels_out = []
+    catalogue, langs = [], []
     for ch, entries in all_data:
         lang_pairs = [(ep, episode_lang(ep, ch)) for ep in entries]
+        catalogue += entries
+        langs += [lang for _, lang in lang_pairs]
         per_lang = Counter(lang for _, lang in lang_pairs)
         entry = {
             "slug": ch["slug"],
@@ -2246,6 +2281,10 @@ def build_home_json(
             "episodes": site_episodes,
             "episodes_fr": sum(c["count_fr"] for c in channels_out),
             "episodes_he": sum(c["count_he"] for c in channels_out),
+            # Real durations, same breakdown as the counts (0 = not enough data).
+            "duration_secs": total_duration_secs(catalogue),
+            "duration_secs_fr": total_duration_secs([e for e, l in zip(catalogue, langs) if l == "fr"]),
+            "duration_secs_he": total_duration_secs([e for e, l in zip(catalogue, langs) if l == "he"]),
         },
         "channels": channels_out,
         "speakers": speakers_out,
@@ -2639,7 +2678,7 @@ def main():
 
     site_channels = len(all_data) + len(speakers)
     site_episodes = sum(len(e) for _, e in all_data)
-    site_hours    = round(site_episodes * 0.75)
+    site_hours    = round(total_duration_secs([ep for _, e in all_data for ep in e]) / 3600)
 
     # Pre-compute per-speaker episode counts (same filter as the speaker pages below)
     # so the shared nav dropdown can show counts without recomputing per page.

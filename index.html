@@ -805,15 +805,9 @@
     document.querySelectorAll('[data-i18n-html]').forEach(el => { el.innerHTML = t(el.dataset.i18nHtml); });
   }
   function setLang(l) { if (l === lang) return; localStorage.setItem('lang', l); location.reload(); }
-  function renderStats(nCh, nEp) {
+  function renderStats(s) {
     const el = document.getElementById('header-stats');
-    if (!el) return;
-    const approxH = Math.round(nEp * 0.75);
-    el.textContent = lang === 'he'
-      ? `${nCh} ערוצים · ${nEp} שיעורים · ~${approxH} שעות`
-      : (lang === 'en'
-        ? `${nCh} rabbis · ${nEp} classes · ~${approxH}h of Torah`
-        : `${nCh} rabbins · ${nEp} cours · ~${approxH}h de Torah`);
+    if (el) el.textContent = headerStatsText(s.channels, s.episodes, s.secs);
   }
   applyLang();
 
@@ -1508,7 +1502,7 @@
         // place: homeHeaderStats() in js/utils.js, shared with the header
         // auto-loader so the two can never disagree.
         const hs = homeHeaderStats(home);
-        if (hs) renderStats(hs.channels, hs.episodes);
+        if (hs) renderStats(hs);
       }
     } catch (_) {}
 

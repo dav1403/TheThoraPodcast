@@ -947,18 +947,13 @@
     // equal by construction to the sum of the per-channel counts this page used
     // to add up itself.
     const totalEpisodes = courseLangCount((home && home.stats) || null, 'episodes');
-    const approxH = Math.round(totalEpisodes * 0.75);
     // Under a course-language filter, only count the ravs who still have a class
     // in that language — otherwise the header would advertise silent rabbis.
     const nRabbis = courseLangFiltering()
       ? allData.filter(d => rowCount(d)).length
       : channels.length + speakers.length;
     document.getElementById('header-stats').textContent =
-      lang === 'he'
-        ? `${nRabbis} ערוצים · ${totalEpisodes} שיעורים · ~${approxH} שעות`
-        : (lang === 'en'
-          ? `${nRabbis} rabbis · ${totalEpisodes} classes · ~${approxH}h of Torah`
-          : `${nRabbis} rabbins · ${totalEpisodes} cours · ~${approxH}h de Torah`);
+      headerStatsText(nRabbis, totalEpisodes, courseLangCount((home && home.stats) || null, 'duration_secs'));
 
     // latest.json: the newest classes site-wide, already in publication order,
     // HITAT DU JOUR already excluded and guests already matched server-side
