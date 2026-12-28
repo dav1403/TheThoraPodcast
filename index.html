@@ -891,7 +891,7 @@
     // (a brand-new channel may not have a generated thumbnail yet).
     const audio = TTPPlayer.load({
       id: ep.video_id, title: ep.title, channel: chName,
-      art: ep.thumbnail || `artwork/thumb/${slug}.webp`, src: ep.audio_url
+      art: ep.thumbnail || `artwork/thumb/${slug}.webp`, src: ep.audio_url, url: ep.url
     });
     const art = document.getElementById('player-art');
     if (art) art.onerror = () => { art.onerror = null; art.src = `artwork/${slug}.png`; };

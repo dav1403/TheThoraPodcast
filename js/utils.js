@@ -28,6 +28,23 @@ if (typeof window.lang === 'undefined') {
   if (document.head) inject(); else document.addEventListener('DOMContentLoaded', inject);
 })();
 
+// Storage blocked (strict privacy settings): reading `localStorage` throws and
+// every page script would stop there. Fall back to a memory that lasts one page.
+(function () {
+  try { localStorage.getItem('lang'); return; } catch (_) {}
+  var mem = {};
+  try {
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: {
+      getItem: function (k) { return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null; },
+      setItem: function (k, v) { mem[k] = String(v); },
+      removeItem: function (k) { delete mem[k]; },
+      clear: function () { mem = {}; },
+      key: function (i) { return Object.keys(mem)[i] || null; },
+      get length() { return Object.keys(mem).length; }
+    } });
+  } catch (_) {}
+})();
+
 // Old ingestions stored YouTube entities in titles/descriptions (&#39;, &quot;).
 // Stored values are kept as is (URLs and file names derive from them), so they are
 // decoded once at display time. Only `;`-terminated entities: URLs stay intact.
@@ -1408,7 +1425,7 @@ window.TTPPlayer = (function () {
       // The caption under the title only carries "Reprendre à mm:ss" now; the
       // live time sits in the scrubber row.
       '#player-time{display:none}' +
-      '#player.ttp-restored #player-time{display:inline}' +
+      '#player.ttp-restored #player-time,#player.ttp-failed #player-time{display:inline}' +
       '.ttp-pbody{display:flex;align-items:center;gap:10px;flex-wrap:nowrap;' +
         'padding:7px 12px;padding-bottom:calc(7px + env(safe-area-inset-bottom,0px))}' +
       '#player-art{width:42px;height:42px;border-radius:6px;object-fit:cover;background:var(--color-text-secondary, #333);' +
@@ -1716,13 +1733,38 @@ window.TTPPlayer = (function () {
     try { audio.currentTime = t; } catch (_) {}
   }
 
+  // Page of the class: given by the caller, or found from the row it was
+  // started from (every list links its episode page). Looked up once per sound.
+  function _pageUrl(audio) {
+    if (meta.url) return meta.url;
+    if (audio.id === 'ep-audio') return location.pathname;
+    if (audio._ttpUrlFor !== meta.id) {
+      audio._ttpUrlFor = meta.id;
+      var k = window.TTPListened.keysForAudio(audio).filter(function (x) { return x.indexOf('u:') === 0; })[0];
+      audio._ttpUrl = k ? '/' + k.slice(2) : '';
+    }
+    return audio._ttpUrl;
+  }
+
+  var lastNote = 0;
+  function _note(force) {
+    if (!cur || !meta.id || cur.ended || cur.error || pendingSeek > 0 || cur.currentTime <= 5) return;
+    var now = Date.now();
+    if (!force && now - lastNote < 5000) return;
+    lastNote = now;
+    window.TTPHistory.note({
+      id: meta.id, title: meta.title, ch: meta.channel, url: _pageUrl(cur),
+      art: meta.art, pos: cur.currentTime, dur: cur.duration
+    });
+  }
+
   function _dropPosition() {
     if (meta.id) { try { localStorage.removeItem('resume_' + meta.id); } catch (_) {} }
   }
 
   // A move made by the listener. Back to the beginning = start over for good.
   function _userSeek(t) {
-    if (t <= 5) { _dropPosition(); _clearNow(); }
+    if (t <= 5) { _dropPosition(); _clearNow(); window.TTPHistory.drop(meta.id); }
     try { cur.currentTime = t; } catch (_) {}
   }
 
@@ -1749,6 +1791,7 @@ window.TTPPlayer = (function () {
       src: src
     };
     restoredPos = 0;
+    lastNote = 0;
     _setFailed(false);
     _planResume(audio);
   }
@@ -1817,11 +1860,14 @@ window.TTPPlayer = (function () {
         try { localStorage.setItem('resume_' + meta.id, Math.floor(audio.currentTime)); } catch (_) {}
       }
       _persistNow();
+      _note(false);
     });
+    on('pause', function () { _note(true); });
     on('ended', function () {
       _gaComplete(audio, true);
       restoredPos = 0;
       _dropPosition();
+      window.TTPHistory.drop(meta.id);
       _clearNow();
     });
     // Missing file or lost network: say so, and leave every button on "play".
@@ -1964,7 +2010,7 @@ window.TTPPlayer = (function () {
         title: meta.title || (elTitle ? elTitle.textContent : ''),
         ch: meta.channel || (elCh ? elCh.textContent : ''),
         art: meta.art || (elArt ? (elArt.getAttribute('src') || '') : ''),
-        src: src, pos: Math.floor(cur.currentTime), t: now
+        url: _pageUrl(cur), src: src, pos: Math.floor(cur.currentTime), t: now
       }));
     } catch (_) {}
   }
@@ -1972,7 +2018,7 @@ window.TTPPlayer = (function () {
   // Leaving the page: do not lose the last seconds to the write throttle.
   window.addEventListener('pagehide', function () {
     if (cur && !cur.ended && !cur.error && !(restoredPos > 0 || pendingSeek > 0) &&
-        root && !root.classList.contains('hidden')) _persistNow(true);
+        root && !root.classList.contains('hidden')) { _persistNow(true); _note(true); }
   });
 
   function _restore() {
@@ -1981,7 +2027,7 @@ window.TTPPlayer = (function () {
     if (!rec || !rec.src || !rec.id) return;
     if (!rec.t || (Date.now() - rec.t) > TTP_NOW_MAX_AGE) { _clearNow(); return; }
     if (cur && (cur.src || cur.currentSrc)) return;   // the page already loaded something
-    meta = _cleanMeta({ id: rec.id, title: rec.title, channel: rec.ch, art: rec.art, src: rec.src });
+    meta = _cleanMeta({ id: rec.id, title: rec.title, channel: rec.ch, art: rec.art, url: rec.url, src: rec.src });
     // Written on every tick, by any tab: fresher than the bar's own record.
     restoredPos = getResumePosition(rec.id) || rec.pos || 0;
     _paint();
@@ -2054,10 +2100,12 @@ window.TTPPlayer = (function () {
 
   // ── public API ───────────────────────────────────────────────────────────
   // load(): plays `m.src` in the bar's own <audio>.
-  //   m = { id, title, channel, art, src, position }
+  //   m = { id, title, channel, art, src, url, position }
   function load(m) {
     ensure();
     var own = document.getElementById('player-audio');
+    _note(true);              // the class being left, before `meta` changes
+    lastNote = 0;
     bind(own);
     // Same class, already started in the bar: go on from there. A bar restored but
     // not started yet counts as new, so that it goes back to its saved position.
@@ -2082,6 +2130,7 @@ window.TTPPlayer = (function () {
   // (episode pages), so their own listeners keep running untouched.
   function attach(audioEl, m) {
     ensure();
+    if (cur !== audioEl) { _note(true); lastNote = 0; }
     bind(audioEl);
     meta = _cleanMeta(m);
     restoredPos = 0;
@@ -2116,6 +2165,71 @@ window.TTPPlayer = (function () {
     meta: function () { return meta; },
     isPlaying: function () { return !!(cur && !cur.paused && !cur.ended); }
   };
+})();
+
+// ─── Listening history ("Reprendre l'écoute") ────────────────────────────────
+// `resume_<id>` holds a position and nothing else, so a class could only be
+// listed when it was also a favourite. This keeps what is needed to show it:
+// { id, title, ch, url, art, pos, dur, t }, newest first, on this device only.
+// Positions saved before this existed are left untouched.
+window.TTPHistory = (function () {
+  var KEY = 'ttp_history', MAX = 50;
+
+  // Site path only: this value ends up in a link.
+  function path(u) {
+    if (!u) return '';
+    try {
+      var x = new URL(u, location.origin + '/');
+      return (x.origin === location.origin || x.hostname === 'thetorahpodcast.net') ? x.pathname : '';
+    } catch (_) { return ''; }
+  }
+  function read() {
+    var v = null;
+    try { v = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (_) {}
+    if (!Array.isArray(v)) return [];
+    var seen = {};
+    return v.filter(function (e) {
+      if (!e || typeof e.id !== 'string' || !e.id || typeof e.title !== 'string' || !e.title) return false;
+      if (seen['$' + e.id]) return false;
+      return (seen['$' + e.id] = true);
+    });
+  }
+  // Storage full: keep the newest half rather than nothing.
+  function write(list) {
+    list = list.slice(0, MAX);
+    for (;;) {
+      try { localStorage.setItem(KEY, JSON.stringify(list)); return; } catch (_) {}
+      if (list.length < 2) return;
+      list = list.slice(0, Math.floor(list.length / 2));
+    }
+  }
+  function note(e) {
+    if (!e || !e.id || !e.title) return;
+    var list = read(), old = {};
+    list = list.filter(function (x) { if (x.id !== e.id) return true; old = x; return false; });
+    list.unshift({
+      id: e.id, title: e.title, ch: e.ch || old.ch || '',
+      url: path(e.url) || path(old.url), art: e.art || old.art || '',
+      pos: Math.floor(e.pos || 0), dur: Math.floor(isFinite(e.dur) ? e.dur : 0) || old.dur || 0,
+      t: Date.now()
+    });
+    write(list);
+  }
+  function drop(id) {
+    var list = read(), rest = list.filter(function (x) { return x.id !== id; });
+    if (rest.length !== list.length) write(rest);
+  }
+  // Classes still in progress. `resume_<id>` stays the only truth for the
+  // position; from 90 % on the class is listened, there is nothing to resume.
+  function list() {
+    return read().map(function (e) {
+      return Object.assign({}, e, { url: path(e.url), pos: getResumePosition(e.id) });
+    }).filter(function (e) {
+      if (!e.pos) return false;
+      return e.dur > 0 ? e.pos / e.dur < 0.9 : !window.TTPListened.has(e.id);
+    }).sort(function (a, b) { return (b.t || 0) - (a.t || 0); });
+  }
+  return { note: note, drop: drop, list: list, path: path, MAX: MAX };
 })();
 
 // ─── Autoplay next class ─────────────────────────────────────────────────────

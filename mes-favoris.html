@@ -248,7 +248,8 @@
       favorites_title:'Mes cours favoris',
       resume_at:'Reprendre à ',
       no_favorites:'Aucun favori pour le moment. Ajoutez un cours à vos favoris avec l’étoile ★ sur sa page.',
-      no_resume:'Aucune écoute en cours.',
+      resume_more:'Tout afficher',
+      resume_old:'{n} cours commencé(s) plus ancien(s) : la reprise se fait sur la page du cours.',
       browse:'Parcourir les cours',
     },
     en: {
@@ -261,7 +262,8 @@
       favorites_title:'My favorite classes',
       resume_at:'Resume at ',
       no_favorites:'No favorites yet. Add a class to your favorites with the ★ star on its page.',
-      no_resume:'No listening in progress.',
+      resume_more:'Show all',
+      resume_old:'{n} older class(es) in progress: they resume on their own page.',
       browse:'Browse classes',
     },
     he: {
@@ -274,7 +276,8 @@
       favorites_title:'השיעורים המועדפים שלי',
       resume_at:'המשך מ-',
       no_favorites:'אין עדיין מועדפים. הוסיפו שיעור למועדפים בעזרת הכוכב ★ שבעמוד השיעור.',
-      no_resume:'אין האזנה פעילה.',
+      resume_more:'הצגת הכול',
+      resume_old:'{n} שיעורים ישנים יותר שהתחלתם: ההמשך זמין בעמוד השיעור.',
       browse:'עיון בשיעורים',
     },
   };
@@ -334,57 +337,119 @@
     host.innerHTML = html;
   }
 
-  // "Reprendre l'écoute": scan resume_* keys and match them against known
-  // episodes from the favorites list + the search index (for titles/URLs).
-  async function renderResume() {
-    const host = document.getElementById('resume-section');
-    const positions = {};
+  // "Reprendre l'écoute": TTPHistory (js/utils.js) knows the classes started
+  // since it exists. Older positions carry no title: they are matched with the
+  // favourites, the last class played, then latest.json (the newest classes).
+  // What stays unknown is never deleted and still resumes on its own page.
+  const RESUME_FIRST = 10;
+  let resumeAll = false, latestById = null, knownSlugs = null;
+  const goneUrls = new Set();
+
+  function savedPositions() {
+    const out = {};
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.indexOf('resume_') === 0) {
-        const secs = parseInt(localStorage.getItem(k) || '0', 10);
-        if (secs > 5) positions[k.slice('resume_'.length)] = secs;
-      }
+      if (!k || k.indexOf('resume_') !== 0) continue;
+      const id = k.slice('resume_'.length), pos = getResumePosition(id);
+      if (pos && !TTPListened.has(id)) out[id] = pos;
     }
-    const ids = Object.keys(positions);
-    if (!ids.length) return; // nothing in progress — hide the whole section
-
-    // Resolve id -> {title, ch, url, thumb} using favorites first, then video_id in search-index.
-    const byId = {};
-    getFavoriteEpisodes().forEach(e => { if (e && e.id) byId[e.id] = e; });
-    const unresolved = ids.filter(id => !byId[id]);
-    if (unresolved.length) {
-      try {
-        const idx = await fetch('search-index.json').then(r => r.ok ? r.json() : []);
-        // search-index entries carry no video_id, but the episode URL ends with the
-        // slug+date; we can only resolve favorites reliably. Unresolved ids get a
-        // minimal card linking nowhere is useless, so we keep only resolvable ones.
-      } catch (_) {}
-    }
-    const items = ids.filter(id => byId[id]).map(id => Object.assign({}, byId[id], { _pos: positions[id] }));
-    if (!items.length) return;
-    items.sort((a,b) => (b.date||'').localeCompare(a.date||''));
-
-    let html = `<div class="section-label">${t('resume_title')}</div><div class="fav-list">`;
-    html += items.map(ep => {
-      const img = ep.thumb ? escapeHtml(ep.thumb) : '';
-      return `<div class="fav-card">
-          <a href="${escapeHtml(ep.url)}">${img?`<img src="${img}" alt="" loading="lazy">`:''}</a>
-          <div class="fav-card-body">
-            ${ep.ch?`<div class="fav-card-ch">${escapeHtml(ep.ch)}</div>`:''}
-            <a class="fav-card-title" href="${escapeHtml(ep.url)}">${escapeHtml(ep.title||ep.url)}</a>
-            <div class="fav-card-meta">${t('resume_at')}${formatMmSs(ep._pos)}</div>
-          </div>
-        </div>`;
-    }).join('');
-    html += '</div>';
-    host.innerHTML = html;
+    return out;
   }
 
-  renderResume();
+  // A rav removed from the catalogue must not come back through this list.
+  function stillInCatalogue(url) {
+    if (goneUrls.has(url)) return false;
+    let dir = url.split('/')[1] || '';
+    try { dir = decodeURIComponent(dir); } catch (_) {}
+    return !knownSlugs || knownSlugs.has(dir.toLowerCase());
+  }
+
+  function resumeItems() {
+    const items = new Map();
+    const add = (e, pos) => {
+      const url = TTPHistory.path(e.url);
+      if (url && e.title) items.set(e.id, Object.assign({}, e, { url, pos }));
+    };
+    const inHistory = TTPHistory.list();
+    inHistory.forEach(e => add(e, e.pos));
+    const old = savedPositions();
+    const known = {};
+    getFavoriteEpisodes().forEach(e => { if (e && e.id) known[e.id] = e; });
+    const missing = [];
+    Object.keys(old).concat(inHistory.filter(e => !e.url).map(e => e.id)).forEach(id => {
+      if (items.has(id)) return;
+      const e = known[id] || (latestById && latestById[id]);
+      if (e) add(Object.assign({ t: 0 }, e, { id }), old[id] || getResumePosition(id));
+      if (!items.has(id)) missing.push(id);
+    });
+    return { items: [...items.values()].filter(e => stillInCatalogue(e.url)), missing: new Set(missing) };
+  }
+
+  function renderResume() {
+    const host = document.getElementById('resume-section');
+    const { items, missing } = resumeItems();
+    if (missing.size && !latestById) loadLatest();
+    if (!items.length && !missing.size) { host.innerHTML = ''; return; }
+    items.sort((a, b) => (b.t || 0) - (a.t || 0) || (b.date || '').localeCompare(a.date || ''));
+    const shown = resumeAll ? items : items.slice(0, RESUME_FIRST);
+    let html = `<div class="section-label">${t('resume_title')}</div><div class="fav-list">`;
+    html += shown.map(ep => {
+      const art = ep.art || ep.thumb;
+      return `<div class="fav-card" data-ep="${escapeHtml(ep.id)}" data-ep-dur="${ep.dur || 0}">
+          <a href="${escapeHtml(ep.url)}">${art ? `<img src="${escapeHtml(art)}" alt="" loading="lazy" onerror="this.onerror=null;this.style.visibility='hidden'">` : ''}</a>
+          <div class="fav-card-body">
+            ${ep.ch ? `<div class="fav-card-ch">${escapeHtml(ep.ch)}</div>` : ''}
+            <a class="fav-card-title" href="${escapeHtml(ep.url)}">${escapeHtml(ep.title)}</a>
+            <div class="fav-card-meta">${t('resume_at')}${formatMmSs(ep.pos)}${ep.dur ? ' / ' + formatMmSs(ep.dur) : ''}</div>
+          </div>
+        </div>`;
+    }).join('') + '</div>';
+    if (items.length > shown.length) {
+      html += `<div style="text-align:center;margin-top:12px"><button type="button" id="resume-more" class="ttp-unheard-btn">${t('resume_more')} (${items.length - shown.length})</button></div>`;
+    }
+    if (latestById && missing.size) {
+      html += `<p class="intro" style="margin-top:10px">${t('resume_old').replace('{n}', missing.size)}</p>`;
+    }
+    host.innerHTML = html;
+    const more = document.getElementById('resume-more');
+    if (more) more.addEventListener('click', () => { resumeAll = true; renderResume(); });
+    checkPages(shown.map(e => e.url));
+  }
+
+  // The newest classes, only when an old position has no title (~160 KB instead
+  // of the 10 MB search index this page used to download for nothing).
+  function loadLatest() {
+    latestById = {};
+    fetch('latest.json').then(r => r.ok ? r.json() : null).then(idx => {
+      ((idx && idx.episodes) || []).forEach(e => {
+        latestById[e.video_id] = { title: e.title, ch: e.ch_name, url: e.url, thumb: e.thumbnail,
+                                   date: e.published, dur: e.duration_secs };
+      });
+    }).catch(() => {}).then(renderResume);
+  }
+
+  // A class withdrawn one by one leaves a dead page: hide it, keep the data.
+  const checked = new Set();
+  function checkPages(urls) {
+    urls.filter(u => !checked.has(u)).forEach(u => {
+      checked.add(u);
+      fetch(u, { method: 'HEAD' }).then(r => {
+        if (r.status === 404 || r.status === 410) { goneUrls.add(u); renderResume(); }
+      }).catch(() => {});
+    });
+  }
+
+  fetchHomeJson().then(home => {
+    const all = home ? [].concat(home.channels || [], home.speakers || []) : [];
+    if (all.length) knownSlugs = new Set(all.map(c => c.slug.toLowerCase()));
+    renderResume();
+  });
   renderFavorites();
   // Keep the list live when a star is toggled from this page.
   document.addEventListener('favepchange', renderFavorites);
+  // Listened to in another tab, or back from a class page.
+  window.addEventListener('storage', e => { if (e.key === 'ttp_history') renderResume(); });
+  window.addEventListener('pageshow', e => { if (e.persisted) renderResume(); });
 </script>
 <script>if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js');</script>
 </body>

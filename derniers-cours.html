@@ -636,14 +636,13 @@
 
 
   function loadInPlayer(ep, chName, slug) {
-    playerTitle.textContent = decodeEntities(ep.title);
-    playerCh.textContent    = chName;
     // 44 px slot — the thumbnail, never the 3000 px master.
-    playerArt.onerror       = () => { playerArt.onerror = null; playerArt.src = `artwork/${slug}.png`; };
-    playerArt.src           = ep.thumbnail || `artwork/thumb/${slug}.webp`;
-    playerAudio.src         = ep.audio_url;
-    playerAudio.play();
-    playerEl.classList.remove('hidden');
+    playerArt.onerror = () => { playerArt.onerror = null; playerArt.src = `artwork/${slug}.png`; };
+    // Same loader as every other page: saved position, real speed, history.
+    TTPPlayer.load({
+      id: ep.video_id, title: ep.title, channel: chName, url: epHref(ep, slug),
+      art: ep.thumbnail || `artwork/thumb/${slug}.webp`, src: ep.audio_url
+    });
   }
 
   document.addEventListener('click', e => {

@@ -124,14 +124,9 @@ def serve(directory: Path):
         srv.shutdown()
 
 
-GTAG = ("window.GA=[];window.gtag=function(){GA.push([].slice.call(arguments))};"
-        "Object.defineProperty(window,'gtag',{writable:false});")
-
-
 def new_context(browser, base: str, **kw):
     """Context whose class audio is the local silent file; the rest is blocked."""
     ctx = browser.new_context(service_workers="block", **kw)
-    ctx.add_init_script(GTAG)
 
     def route(r):
         url = r.request.url
