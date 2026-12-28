@@ -828,13 +828,20 @@ function attachResumeBanner(audioEl, epId) {
   b.className = 'resume-banner';
   b.innerHTML = '<svg viewBox="0 0 10 10" fill="currentColor"><polygon points="2,1 9,5 2,9"/></svg>' +
     _t3('Reprendre à ', 'Resume at ', 'המשך מ-') + formatMmSs(pos);
-  b.addEventListener('click', function () {
-    var seek = function () { try { audioEl.currentTime = pos; } catch (_) {} audioEl.play(); };
-    if (audioEl.readyState >= 1) seek();
-    else audioEl.addEventListener('loadedmetadata', seek, { once: true });
-    b.remove();
+  b.addEventListener('click', function () { audioEl.play(); });   // the player resumes by itself
+  var again = document.createElement('button');
+  again.type = 'button';
+  again.className = 'resume-banner resume-restart';
+  again.style.marginInlineStart = '8px';
+  again.textContent = _t3('Depuis le début', 'From the beginning', 'מההתחלה');
+  again.addEventListener('click', function () {
+    window.TTPPlayer.forgetPosition(audioEl, epId);
+    audioEl.play();
   });
   audioEl.parentNode.insertBefore(b, audioEl);
+  audioEl.parentNode.insertBefore(again, audioEl);
+  // Either way in (these buttons, the main one), the offer is over once it plays.
+  audioEl.addEventListener('play', function () { b.remove(); again.remove(); }, { once: true });
 }
 
 // ─── Favorite EPISODES (localStorage only — no backend, no account) ──────────
@@ -1355,11 +1362,18 @@ window.TTPPlayer = (function () {
   var root = null, cur = null, meta = {}, built = false;
   var elTitle, elCh, elArt, elTime, elFill, elSeek, elPlay, elSpeed, elClose;
   var elThumb, elTCur, elTDur, dragP = -1;
-  var pendingSeek = 0, restoredPos = 0, lastNowWrite = 0, msBound = null;
+  var pendingSeek = 0, restoredPos = 0, lastNowWrite = 0, msBound = null, failed = false;
 
   function speed() {
     var v = parseFloat(localStorage.getItem('playbackSpeed') || '1');
     return (SPEEDS.indexOf(v) === -1) ? 1 : v;
+  }
+  // Loading a new sound resets playbackRate to defaultPlaybackRate: set both, or
+  // the class plays at 1x while the button still says 1.5x.
+  function _applySpeed(audio) {
+    var v = speed();
+    try { audio.defaultPlaybackRate = v; audio.playbackRate = v; } catch (_) {}
+    _renderSpeed();
   }
 
   function _injectCSS() {
@@ -1562,7 +1576,7 @@ window.TTPPlayer = (function () {
     // ── wiring ───────────────────────────────────────────────────────────────
     elPlay.addEventListener('click', function () {
       if (!cur) return;
-      if (cur.paused) { _armResume(); cur.play(); } else cur.pause();
+      if (cur.paused) _start(cur); else cur.pause();
     });
     back.addEventListener('click', function () { skip(-15); });
     fwd.addEventListener('click', function () { skip(30); });
@@ -1588,7 +1602,7 @@ window.TTPPlayer = (function () {
       if (!hasDur()) return;
       _armResume();
       pendingSeek = 0;
-      try { cur.currentTime = Math.min(cur.duration, Math.max(0, p * cur.duration)); } catch (_) {}
+      _userSeek(Math.min(cur.duration, Math.max(0, p * cur.duration)));
     }
     function endDrag(apply) {
       if (dragP < 0) return;
@@ -1675,63 +1689,171 @@ window.TTPPlayer = (function () {
     _gaSend('audio_complete', info);
   }
 
+  // ── Resume position ──────────────────────────────────────────────────────
+  // SINGLE rule for every page: a sound that starts at 0 goes back to the saved
+  // position of its class, once. After that only the listener moves it, so
+  // dragging back to the beginning is never undone.
+  function _planResume(audio, position) {
+    audio._ttpSeen = audio.currentSrc || audio.src;
+    pendingSeek = 0;
+    var saved = (position != null) ? position : getResumePosition(meta.id);
+    if (!(saved > 5) || audio.currentTime >= 1) return;
+    pendingSeek = saved;
+    if (audio.readyState >= 1) _applySeek(audio);
+  }
+
+  function _applySeek(audio) {
+    var t = pendingSeek, d = audio.duration;
+    pendingSeek = 0;
+    if (!(t > 0)) return;
+    // Class shortened since, or already at its very end: seeking there would
+    // fire 'ended' at once and tick the class as listened. Start over.
+    if (isFinite(d) && d > 0) {
+      if (t > d - Math.min(10, d * 0.1)) { _dropPosition(); return; }
+      // Already counted when 90 % was first crossed: resuming is no new completion.
+      if (t / d >= 0.9) gaCompleted[_gaInfo(audio).key] = true;
+    }
+    try { audio.currentTime = t; } catch (_) {}
+  }
+
+  function _dropPosition() {
+    if (meta.id) { try { localStorage.removeItem('resume_' + meta.id); } catch (_) {} }
+  }
+
+  // A move made by the listener. Back to the beginning = start over for good.
+  function _userSeek(t) {
+    if (t <= 5) { _dropPosition(); _clearNow(); }
+    try { cur.currentTime = t; } catch (_) {}
+  }
+
+  // "Depuis le début": the saved position must not come back.
+  function forgetPosition(audio, id) {
+    try { localStorage.removeItem('resume_' + id); } catch (_) {}
+    audio._ttpSeen = audio.currentSrc || audio.src;
+    try { audio.currentTime = 0; } catch (_) {}
+  }
+
+  // Older pages (Derniers cours, Daf Hayomi, Thèmes...) set #player-audio.src
+  // themselves. Without this, `meta` kept describing the class of the restored
+  // bar, whose saved position was then overwritten by another class.
+  function _adopt(audio) {
+    var src = audio.currentSrc || audio.src || '';
+    if (audio.id !== 'player-audio' || !src) return;
+    if (meta.src && _absUrl(meta.src) === _absUrl(src)) return;
+    var L = window.TTPListened;
+    meta = {
+      id: (L && L.idForAudio(src)) || '',
+      title: elTitle ? elTitle.textContent : '',
+      channel: elCh ? elCh.textContent : '',
+      art: elArt ? (elArt.getAttribute('src') || '') : '',
+      src: src
+    };
+    restoredPos = 0;
+    _setFailed(false);
+    _planResume(audio);
+  }
+
+  // play(), after a failed load too: the element stays in error until load().
+  function _start(audio) {
+    if (audio.error) {
+      restoredPos = restoredPos || getResumePosition(meta.id);
+      audio.load();
+    }
+    _setFailed(false);
+    _armResume();
+    var p = audio.play();
+    if (p && p.catch) p.catch(function () { _renderPlay(); });
+  }
+
+  function _setFailed(on) {
+    failed = on;
+    if (root) root.classList.toggle('ttp-failed', on);
+  }
+
+  // One class at a time, across tabs too.
+  var tabs = null;
+  try {
+    tabs = new BroadcastChannel('ttp-player');
+    tabs.onmessage = function () { if (cur && !cur.paused) cur.pause(); };
+  } catch (_) {}
+
   // Bind the bar to whichever <audio> is actually playing on this page.
   function bind(audio) {
     if (!audio || cur === audio) return;
+    if (cur && !cur.paused) cur.pause();      // never two sounds at once
     cur = audio;
-    cur.playbackRate = speed();
-    ['play', 'playing', 'pause', 'ended'].forEach(function (ev) {
-      cur.addEventListener(ev, _renderPlay);
+    _applySpeed(audio);
+    _bindMediaSession(audio);
+    if (!audio._ttpBound) { audio._ttpBound = true; _listen(audio); }
+    _renderPlay();
+    _renderTime();
+  }
+
+  function _listen(audio) {
+    function on(ev, fn) {
+      audio.addEventListener(ev, function () { if (cur === audio) fn(); });
+    }
+    on('loadstart', function () { _adopt(audio); });
+    on('play', function () {
+      _adopt(audio);
+      _armResume();
+      _applySpeed(audio);
+      if (tabs) { try { tabs.postMessage('play'); } catch (_) {} }
     });
-    audio.addEventListener('playing', function () { if (cur === audio) _gaPlay(audio); });
-    audio.addEventListener('timeupdate', function () { if (cur === audio) _gaComplete(audio, false); });
-    audio.addEventListener('ended', function () { if (cur === audio) _gaComplete(audio, true); });
-    cur.addEventListener('loadedmetadata', function () {
-      if (pendingSeek > 0) {
-        try { cur.currentTime = pendingSeek; } catch (_) {}
-        pendingSeek = 0;
-      }
+    ['play', 'playing', 'pause', 'ended'].forEach(function (ev) { on(ev, _renderPlay); });
+    on('playing', function () { _setFailed(false); _gaPlay(audio); });
+    on('loadedmetadata', function () {
+      _applySpeed(audio);
+      _applySeek(audio);
       _renderTime();
     });
-    cur.addEventListener('durationchange', _renderTime);
-    cur.addEventListener('timeupdate', function () {
-      restoredPos = 0;
+    on('durationchange', _renderTime);
+    on('timeupdate', function () {
+      _gaComplete(audio, false);
+      if (audio.currentTime > 0) restoredPos = 0;
       _renderTime();
-      // Per-episode position (read back by getResumePosition/attachResumeBanner).
-      // Legacy pages write the same key themselves — same value, harmless.
-      if (meta.id && cur.currentTime > 5) {
-        try { localStorage.setItem('resume_' + meta.id, Math.floor(cur.currentTime)); } catch (_) {}
+      if (pendingSeek > 0) return;            // still on its way to the saved position
+      if (meta.id && audio.currentTime > 5) {
+        try { localStorage.setItem('resume_' + meta.id, Math.floor(audio.currentTime)); } catch (_) {}
       }
       _persistNow();
     });
-    cur.addEventListener('ended', function () {
+    on('ended', function () {
+      _gaComplete(audio, true);
       restoredPos = 0;
-      if (meta.id) { try { localStorage.removeItem('resume_' + meta.id); } catch (_) {} }
+      _dropPosition();
       _clearNow();
     });
-    _bindMediaSession(cur);
-    _renderPlay();
-    _renderTime();
+    // Missing file or lost network: say so, and leave every button on "play".
+    // The saved position is kept; the next tap loads the sound again.
+    on('error', function () {
+      _setFailed(true);
+      audio.pause();
+      _renderPlay();
+      _renderTime();
+    });
   }
 
   function skip(d) {
     if (!cur) return;
     _armResume();
     var max = isFinite(cur.duration) && cur.duration > 0 ? cur.duration : Infinity;
-    try { cur.currentTime = Math.min(max, Math.max(0, cur.currentTime + d)); } catch (_) {}
+    _userSeek(Math.min(max, Math.max(0, cur.currentTime + d)));
   }
 
   // A bar restored from `ttp_now_playing` has not loaded its audio yet: the
   // first play/skip must land on the saved position.
   function _armResume() {
-    if (restoredPos > 0 && cur && cur.readyState < 1) pendingSeek = restoredPos;
+    if (!(restoredPos > 0) || !cur) return;
+    var p = restoredPos;
     restoredPos = 0;
+    _planResume(cur, p);
   }
 
   function setSpeed(v) {
     if (SPEEDS.indexOf(v) === -1) v = 1;
     try { localStorage.setItem('playbackSpeed', v); } catch (_) {}
-    if (cur) cur.playbackRate = v;
+    if (cur) _applySpeed(cur);
     // Episode pages also carry a `.speed-bar`; keep it in sync so there is only
     // ever one truth for the speed.
     document.querySelectorAll('.speed-btn[data-speed]').forEach(function (b) {
@@ -1769,6 +1891,10 @@ window.TTPPlayer = (function () {
 
   function _renderTime() {
     if (!elTime) return;
+    if (failed) {
+      elTime.textContent = _t3('Lecture impossible pour le moment', 'Cannot play right now', 'לא ניתן להשמיע כרגע');
+      return;
+    }
     if (root) root.classList.toggle('ttp-restored', restoredPos > 0);
     if (restoredPos > 0) {
       elTime.textContent = _t3('Reprendre à ', 'Resume at ', 'המשך מ-') + _ttpFmtTime(restoredPos);
@@ -1823,12 +1949,11 @@ window.TTPPlayer = (function () {
   // Multi-page site: navigating ALWAYS stops the sound (no SPA, no shared audio
   // context). What survives is the STATE — the bar comes back paused on the next
   // page with an explicit "Reprendre à mm:ss". It is not continuous playback.
-  function _persistNow() {
-    if (!cur) return;
+  function _persistNow(force) {
+    if (!cur || cur.currentTime <= 5) return;
     var now = Date.now();
-    if (now - lastNowWrite < 4000) return;
+    if (!force && now - lastNowWrite < 4000) return;
     lastNowWrite = now;
-    if (cur.currentTime <= 5) return;
     // Pages that drive the bar through their own legacy code never call load(),
     // so fall back to what the bar is actually displaying.
     var src = meta.src || cur.currentSrc || cur.src || '';
@@ -1844,6 +1969,11 @@ window.TTPPlayer = (function () {
     } catch (_) {}
   }
   function _clearNow() { try { localStorage.removeItem(TTP_NOW_KEY); } catch (_) {} }
+  // Leaving the page: do not lose the last seconds to the write throttle.
+  window.addEventListener('pagehide', function () {
+    if (cur && !cur.ended && !cur.error && !(restoredPos > 0 || pendingSeek > 0) &&
+        root && !root.classList.contains('hidden')) _persistNow(true);
+  });
 
   function _restore() {
     var rec = null;
@@ -1852,7 +1982,8 @@ window.TTPPlayer = (function () {
     if (!rec.t || (Date.now() - rec.t) > TTP_NOW_MAX_AGE) { _clearNow(); return; }
     if (cur && (cur.src || cur.currentSrc)) return;   // the page already loaded something
     meta = _cleanMeta({ id: rec.id, title: rec.title, channel: rec.ch, art: rec.art, src: rec.src });
-    restoredPos = rec.pos || 0;
+    // Written on every tick, by any tab: fresher than the bar's own record.
+    restoredPos = getResumePosition(rec.id) || rec.pos || 0;
     _paint();
     cur.preload = 'none';         // restoring costs no request until the user hits play
     cur.src = rec.src;
@@ -1883,6 +2014,14 @@ window.TTPPlayer = (function () {
     if (!('mediaSession' in navigator) || !audio || msBound === audio) return;
     msBound = audio;
     var ms = navigator.mediaSession;
+    function set(action, fn) { try { ms.setActionHandler(action, fn); } catch (_) {} }
+    set('play', function () { _start(audio); });
+    set('pause', function () { audio.pause(); });
+    set('seekbackward', function (d) { skip(-((d && d.seekOffset) || 15)); });
+    set('seekforward', function (d) { skip((d && d.seekOffset) || 30); });
+    set('seekto', function (d) { if (d && d.seekTime != null) _userSeek(d.seekTime); });
+    if (audio._ttpSession) return;      // bound before: its listeners are still there
+    audio._ttpSession = true;
     function update() {
       try {
         ms.metadata = new MediaMetadata({
@@ -1900,14 +2039,8 @@ window.TTPPlayer = (function () {
     audio.addEventListener('playing', function () { update(); try { ms.playbackState = 'playing'; } catch (_) {} });
     audio.addEventListener('loadedmetadata', update);
     audio.addEventListener('pause', function () { try { ms.playbackState = 'paused'; } catch (_) {} });
-    function set(action, fn) { try { ms.setActionHandler(action, fn); } catch (_) {} }
-    set('play', function () { audio.play(); });
-    set('pause', function () { audio.pause(); });
-    set('seekbackward', function (d) { skip(-((d && d.seekOffset) || 15)); });
-    set('seekforward', function (d) { skip((d && d.seekOffset) || 30); });
-    set('seekto', function (d) { if (d && d.seekTime != null) { try { audio.currentTime = d.seekTime; } catch (_) {} } });
     audio.addEventListener('timeupdate', function () {
-      if (!('setPositionState' in ms)) return;
+      if (cur !== audio || !('setPositionState' in ms)) return;
       if (!isFinite(audio.duration) || audio.duration <= 0) return;
       try {
         ms.setPositionState({
@@ -1926,20 +2059,21 @@ window.TTPPlayer = (function () {
     ensure();
     var own = document.getElementById('player-audio');
     bind(own);
+    // Same class, already started in the bar: go on from there. A bar restored but
+    // not started yet counts as new, so that it goes back to its saved position.
+    var started = !!own.src && !(restoredPos > 0) && !own.error;
     meta = _cleanMeta(m);
     restoredPos = 0;
     _paint();
-    if (meta.src && own.src !== meta.src) {
+    if (meta.src && !(started && _absUrl(meta.src) === own.src)) {
       own.preload = 'metadata';
       own.src = meta.src;
-      var saved = (meta.position != null) ? meta.position : getResumePosition(meta.id);
-      pendingSeek = saved > 5 ? saved : 0;
+      _planResume(own, meta.position);
     }
-    own.playbackRate = speed();
+    _applySpeed(own);
     show();
+    _start(own);
     _renderTime();
-    var p = own.play();
-    if (p && p.catch) p.catch(function () { _renderPlay(); });
     _renderPlay();
     return own;
   }
@@ -1955,7 +2089,10 @@ window.TTPPlayer = (function () {
     // Attached from the page's own 'play' handler (resume banner, keyboard):
     // the bar's 'playing' listener may come too late for this start.
     if (!audioEl.paused) _gaPlay(audioEl);
-    audioEl.playbackRate = speed();
+    // The main button of an episode page used to start at 0 and overwrite the
+    // saved position 5 seconds later.
+    if (audioEl._ttpSeen !== (audioEl.currentSrc || audioEl.src)) _planResume(audioEl);
+    _applySpeed(audioEl);
     show();
     _renderTime();
     _renderPlay();
@@ -1966,13 +2103,12 @@ window.TTPPlayer = (function () {
     ensure();
     if (cur === audioEl && !audioEl.paused) { audioEl.pause(); return false; }
     attach(audioEl, m);
-    var p = audioEl.play();
-    if (p && p.catch) p.catch(function () { _renderPlay(); });
+    _start(audioEl);
     return true;
   }
 
   return {
-    ensure: ensure, load: load, attach: attach, toggle: toggle,
+    ensure: ensure, load: load, attach: attach, toggle: toggle, forgetPosition: forgetPosition,
     show: show, hide: hide, skip: skip,
     setSpeed: setSpeed, speed: speed,
     audio: function () { return cur; },
@@ -2383,7 +2519,12 @@ window.TTPListened = (function () {
   window.addEventListener('storage', schedule);
   window.addEventListener('pageshow', schedule);
 
-  return { refresh: refresh, filterOn: filterOn, setFilter: setFilter, mark: mark, unmark: unmark };
+  return {
+    refresh: refresh, filterOn: filterOn, setFilter: setFilter, mark: mark, unmark: unmark,
+    has: function (id) { return !!id && read().hasOwnProperty(id); },
+    idForAudio: function (src) { return audioKeys(src).filter(isId)[0] || ''; },
+    keysForAudio: keysForAudio
+  };
 })();
 
 (function initTTPPlayer() {
