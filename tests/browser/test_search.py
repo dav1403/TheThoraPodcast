@@ -84,3 +84,29 @@ def test_slugify_untouched():
     src = (Path(ROOT) / "js" / "utils.js").read_text(encoding="utf-8")
     body = src[src.index("function slugify("):src.index("function epUrl(")]
     assert ".toLowerCase().normalize('NFD')" in body and "[^a-z0-9א-תװ-״]+" in body
+
+
+def test_text_rav_language_and_duration_filters_combine(page, base):
+    """Every row left satisfies the four filters, and none that does is missing."""
+    page.goto(f"{base}/derniers-cours.html")
+    page.wait_for_function("(window._flat || []).length > 5")
+    page.wait_for_load_state("networkidle")
+    target = page.evaluate("""() => {
+      const x = window._flat.find(x => x.ep.duration_secs > 1200);
+      return { slug: x.ch.slug, lang: episodeCourseLang(x.ep, x.ch), word: x.ep.title.split(' ')[0] }; }""")
+    page.evaluate("l => TTPPrefs.set('courseLang', l)", target["lang"])
+    page.goto(f"{base}/derniers-cours.html")
+    page.wait_for_function("(window._flat || []).length > 0")
+    page.wait_for_load_state("networkidle")
+    page.click(f'.filter-chip[data-slug="{target["slug"]}"]')
+    page.click('.filter-chip[data-dur="long"]')
+    page.fill("#search", target["word"].upper())
+    page.wait_for_timeout(500)
+    got = page.evaluate("""() => [...document.querySelectorAll('.episode-list .episode-item')].map(e =>
+      [e.dataset.slug, +e.dataset.dur, e.querySelector('.ep-title').textContent])""")
+    want = page.evaluate("""([s, w, l]) => window._flat.filter(x => x.ch.slug === s && x.ep.duration_secs > 1200 &&
+      episodeCourseLang(x.ep, x.ch) === l && [x.ep.title, x.ch.name, x.ep.description].some(v => searchNorm(v).includes(searchNorm(w)))).length""",
+                         [target["slug"], target["word"], target["lang"]])
+    assert len(got) == min(want, 30) > 0
+    assert all(slug == target["slug"] and dur > 1200 for slug, dur, _ in got)
+    assert not page.js_errors
