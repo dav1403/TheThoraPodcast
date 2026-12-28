@@ -8,5 +8,12 @@ workers_dev = false
 # UTC. :07 and :37, the minutes the GitHub schedule already used.
 crons = ["7,37 * * * *"]
 
+# Monitoring: "off" or "simulate" (log only, no notification of any kind).
+# "simulate" also needs a KV namespace bound as MONITOR_STATE.
+[vars]
+MONITOR_MODE = "off"
+HEALTH_URL = "https://pub-a5fae25ce5124edebe0bf7393f72823c.r2.dev/_state-health.json"
+NO_SUCCESS_HOURS = "12"
+
 [observability]
 enabled = true

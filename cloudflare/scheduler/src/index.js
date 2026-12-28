@@ -16,6 +16,8 @@
  * permission "Actions: Read and write". Set by .github/workflows/deploy-cloudflare-scheduler.yml.
  */
 
+import { runMonitor } from './monitor_io.js';
+
 const REPO = 'dav1403/TheThoraPodcast';
 const REF = 'main';
 
@@ -58,6 +60,8 @@ export async function dispatch(job, token, fetchImpl = fetch) {
 
 export default {
   async scheduled(event, env, ctx) {
+    // Observes and logs only (off by default); never prevents a dispatch.
+    try { await runMonitor(env, event.scheduledTime); } catch (e) { console.error(`monitor: ${e.message}`); }
     if (!env.GH_TOKEN) {
       console.error('GH_TOKEN secret missing: nothing dispatched');
       return;
