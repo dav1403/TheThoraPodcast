@@ -96,3 +96,33 @@ jobs:
           for v in main:main b:ttp03/b-ux-player; do
             git fetch -q --depth 1 origin "${v#*:}" && git worktree add -q "$RUNNER_TEMP/${v%%:*}" FETCH_HEAD; done
           python tests/preview/perf_search.py "$RUNNER_TEMP/data" main="$RUNNER_TEMP/main" ttp03b="$RUNNER_TEMP/b" ttp04a="$PWD"
+
+  # The portable package (fictional classes) is built and checked, never uploaded.
+  package:
+    name: Portable package, ${{ matrix.engine }} ${{ matrix.device }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {engine: chromium, device: ''}
+          - {engine: webkit, device: 'iPhone 13'}
+          - {engine: firefox, device: ''}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 30
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: |
+          sudo apt-get update -q >/dev/null && sudo apt-get install -y -q ffmpeg pulseaudio >/dev/null
+          pip install -q -r requirements.txt pillow playwright==1.63.0
+          python -m playwright install --with-deps ${{ matrix.engine }}
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=virtual && pactl set-default-sink virtual
+      - run: python tests/preview/pack.py "$RUNNER_TEMP/p.zip" && cd "$RUNNER_TEMP" && unzip -q p.zip
+      - run: |
+          cd "$RUNNER_TEMP/ttp-preprod-portable"
+          for i in 1 2 3; do python verifier.py --moteur ${{ matrix.engine }} --appareil "${{ matrix.device }}" | tee out.txt | grep -v "^OK"; tail -1 out.txt | grep -q "PAQUET OK" || r=1; done; cat out.txt; exit ${r:-0}

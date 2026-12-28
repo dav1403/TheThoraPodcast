@@ -17,9 +17,16 @@ serve   serves <dir>. The files stay what production would publish; the isolatio
           - X-Robots-Tag noindex, and a strip on each page naming the version.
         --lan opens it to the home network (a phone); default: this PC only.
         --real-audio plays the real files: they COUNT as listens on R2.
+        --offline also refuses the YouTube pictures (i.ytimg.com), the only
+        outside host a page may otherwise reach by itself: loading one tells
+        Google the address of this PC and the video concerned. It stops clicks
+        on outside links too, which no Content-Security-Policy can refuse.
+        Always on in a package built by pack.py.
 
 Lives in tests/ on purpose: deploy-site.yml ignores that folder.
 """
+from __future__ import annotations
+
 import argparse
 import gzip
 import http.server
@@ -42,7 +49,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parent.parent.parent
+# Clicks and window.open to another site do nothing, and say so.
+STAY = ("<script>(function(){var out=function(u){try{u=new URL(u,location.href);"
+        "return /^https?:$/.test(u.protocol)&&u.host!==location.host}catch(e){return false}};"
+        "var say=function(u){console.info('hors ligne, lien non suivi : '+u);(window.__liens=window.__liens||[]).push(String(u))};"
+        "addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href]');"
+        "if(a&&out(a.href)){e.preventDefault();say(a.href)}},true);"
+        "var open=window.open;window.open=function(u){if(out(u)){say(u);return null}return open.apply(window,arguments)}})()</script>")
 LIVE = "https://thetorahpodcast.net/"
 AUDIO_URL = re.compile(r"https?://[^\s\"'<>\\]+?\.(?:mp3|m4a)(?=[\"'<\\&?])")
 TEXT = {".html", ".js", ".json", ".css", ".svg", ".txt", ".xml"}
@@ -206,6 +220,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     durations: dict
     lazy: LazyPages
     real_audio = False
+    offline = False
     cache: dict = {}
 
     def log_message(self, *a):
@@ -263,19 +278,30 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         i = self.info
         strip = (f'PRÉPRODUCTION · {i["ref"]} · {i["sha"][:10]} · données du {i["data"]}'
                  f'{" · CATALOGUE PARTIEL" if i.get("partial") else ""}'
-                 f'{" · son réel" if self.real_audio else " · son de test"}')
+                 f'{" · DONNÉES FICTIVES" if i.get("fictional") else ""}'
+                 f'{" · son réel" if self.real_audio else " · son de test"}'
+                 f'{" · hors ligne" if self.offline else ""}')
         head = ('<meta name="robots" content="noindex,nofollow"><script>window.dataLayer=window.dataLayer||[];'
                 'window.__ga=window.dataLayer;window.__PREVIEW__=' + json.dumps(i, ensure_ascii=False) + '</script>')
+        if self.offline:
+            head += STAY
+            s = s.replace("url=" + LIVE, "url=/")          # redirect stubs
         s = re.sub(r"<head>", lambda m: m[0] + head, s, count=1)
         bar = ('<div id="preview-strip" dir="ltr" style="background:#b00020;color:#fff;font:600 12px/1.4 sans-serif;'
                'padding:4px 8px;text-align:center;overflow-wrap:anywhere">' + strip + "</div>")
         return re.sub(r"<body[^>]*>", lambda m: m[0] + bar, s, count=1)
 
     def _sound(self, name, body):
+        real_file = self.root / "son" / name        # a package carries a few true MP3 files
+        if real_file.is_file() and real_file.parent == self.root / "son":
+            data = real_file.read_bytes()
+            return self._ranged(len(data), "audio/mpeg", lambda a, b: data[a:b + 1], body)
         if name not in self.durations:
             return self._send(404, b"", "text/plain", body)
         secs = int(self.durations[name])
-        size = 44 + secs * RATE
+        self._ranged(44 + secs * RATE, "audio/wav", lambda a, b: tone(secs, a, b), body)
+
+    def _ranged(self, size, ctype, read, body):
         m = re.match(r"bytes=(\d*)-(\d*)$", self.headers.get("Range", ""))
         start, end, status = 0, size - 1, 200
         if m and (m[1] or m[2]):
@@ -289,13 +315,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         extra = {"Accept-Ranges": "bytes"}
         if status == 206:
             extra["Content-Range"] = f"bytes {start}-{end}/{size}"
-        self._headers(status, "audio/wav", end - start + 1, extra)
+        self._headers(status, ctype, end - start + 1, extra)
         if not body:
             return
         try:
             while start <= end:
                 stop = min(end, start + 262143)
-                self.wfile.write(tone(secs, start, stop))
+                self.wfile.write(read(start, stop))
                 start = stop + 1
         except OSError:
             self.close_connection = True       # the player moved elsewhere
@@ -318,7 +344,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _headers(self, status, ctype, length, extra):
         media = "'self' https:" if self.real_audio else "'self'"
         csp = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-               "img-src 'self' data: https://i.ytimg.com; font-src 'self' data:; connect-src 'self'; "
+               f"img-src 'self' data:{'' if self.offline else ' https://i.ytimg.com'}; font-src 'self' data:; connect-src 'self'; "
                f"media-src {media}; frame-src 'self'; form-action 'none'; base-uri 'self'")
         self.send_response(status)
         for k, v in {"Content-Type": ctype, "Content-Length": length, "Cache-Control": "no-cache",
@@ -335,11 +361,12 @@ class Server(http.server.ThreadingHTTPServer):
         pass
 
 
-def make_server(site: Path, host="127.0.0.1", port=0, real_audio=False) -> Server:
+def make_server(site: Path, host="127.0.0.1", port=0, real_audio=False, offline=False) -> Server:
     info = json.loads((site / "_preview.json").read_text("utf-8"))
     if info.get("state") != "ready":
         sys.exit("this preview is not complete: build it again")
     h = type("H", (Handler,), {"root": site.resolve(), "info": info, "real_audio": real_audio, "cache": {},
+                               "offline": offline or bool(info.get("offline")),
                                "lazy": LazyPages(site.resolve()),
                                "durations": json.loads((site / "_durations.json").read_text("utf-8"))})
     return Server((host, port), h)
@@ -366,12 +393,13 @@ def main():
     s.add_argument("--port", type=int, default=8321)
     s.add_argument("--lan", action="store_true")
     s.add_argument("--real-audio", action="store_true")
+    s.add_argument("--offline", action="store_true")
     a = ap.parse_args()
     if a.cmd == "_generate":
         return generate_lazy(a.dir)
     if a.cmd == "build":
         return build(a.dir.resolve(), a.ref, [x for x in a.only.split(",") if x], a.full)
-    srv = make_server(a.dir, "0.0.0.0" if a.lan else "127.0.0.1", a.port, a.real_audio)
+    srv = make_server(a.dir, "0.0.0.0" if a.lan else "127.0.0.1", a.port, a.real_audio, a.offline)
     print(f"http://{lan_ip() if a.lan else 'localhost'}:{a.port}/  (Ctrl+C to stop)", flush=True)
     try:
         srv.serve_forever()
