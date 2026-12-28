@@ -52,13 +52,45 @@ jobs:
           python-version: '3.11'
       - run: pip install -q -r requirements.txt pytest pytest-xdist playwright==1.63.0
       - run: python -m playwright install --with-deps ${{ matrix.engine }}
+      # Firefox does not advance a media clock without a sound card: virtual one.
+      - if: matrix.engine == 'firefox'
+        run: |
+          sudo apt-get install -y -q pulseaudio >/dev/null
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=virtual
+          pactl set-default-sink virtual
       - name: Tests
         run: |
           if [ -n "${{ matrix.source }}" ]; then export TTP_SITE_SOURCE="$PWD/reference"; fi
           python -m pytest tests/browser -n 3 -q --tb=short -rA -p no:cacheprovider 2>&1 | tee result.txt | grep -vE '^PASSED' | tail -150
           exit ${PIPESTATUS[0]}
+      - name: End of a class, 20 times (is a failure occasional?)
+        if: always() && matrix.engine == 'webkit' && matrix.source == ''
+        run: |
+          for i in $(seq 20); do python -m pytest tests/browser -q --tb=line -p no:cacheprovider \
+            -k "ga_events_not_multiplied" 2>&1 | tail -1; done | tee repeat.txt
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: result-${{ strategy.job-index }}
-          path: result.txt
+          path: |
+            result.txt
+            repeat.txt
+
+  search-cost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install -q -r requirements.txt playwright==1.63.0 && python -m playwright install --with-deps chromium
+      - name: Search cost on the public index (main, TTP-03-B, this branch)
+        run: |
+          mkdir -p "$RUNNER_TEMP/data" && for f in home.json latest.json search-index.json; do
+            curl -fsS "https://thetorahpodcast.net/$f" -o "$RUNNER_TEMP/data/$f"; done
+          git worktree add -q "$RUNNER_TEMP/main" origin/main
+          git worktree add -q "$RUNNER_TEMP/b" 989078e831
+          python tests/preview/perf_search.py "$RUNNER_TEMP/data" main="$RUNNER_TEMP/main" ttp03b="$RUNNER_TEMP/b" ttp04a="$PWD"
