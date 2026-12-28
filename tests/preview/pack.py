@@ -7,7 +7,7 @@ js/utils.js and the real generator of --ref, run on invented classes (French and
 Hebrew). No real class, rav, picture, sound, key or address of a service is
 added. The files of the code are byte for byte those of the commit: MANIFESTE.json
 gives the SHA-256 and the git blob of each. Needs git, Pillow and ffmpeg here;
-only Python 3.9+ where it is opened.
+only Python where it is opened.
 """
 import argparse
 import hashlib

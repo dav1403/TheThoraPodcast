@@ -386,8 +386,14 @@ class Trap(threading.Thread):
                 c.settimeout(5)
                 data = c.recv(4096)
                 if data[:1] != b"G" and data[:1] != b"C":       # TLS hello (its name is in clear) or a silent connection
-                    name = re.search(rb"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}", data)
-                    self.hosts.append(name[0].decode() if name else "connexion sans nom")
+                    while len(data) >= 5 and len(data) < 5 + int.from_bytes(data[3:5], "big"):
+                        more = c.recv(4096)
+                        if not more:
+                            break
+                        data += more
+                    names = (data[i + 3:i + 3 + int.from_bytes(data[i + 1:i + 3], "big")] for i in range(len(data) - 3) if data[i] == 0)
+                    name = next((n for n in names if re.fullmatch(rb"(?:[a-z0-9-]+\.)+[a-z]{2,}", n)), b"connexion sans nom")
+                    self.hosts.append(name.decode())
                     return
                 line = data.split(b"\r\n")[0].decode("latin-1").split(" ")
                 if len(line) > 1:

@@ -3,7 +3,7 @@
 **Le vrai code candidat, sur un catalogue entièrement fictif.** Aucun cours, rav, son ou image réels. Aucun secret, aucun service de production, aucun réseau. Ne pas publier.
 
 ## Lancer
-Python 3.9 ou plus récent suffit, sans rien installer :
+Python suffit, sans rien installer (essayé avec 3.11 et 3.14) :
 
 `python serveur.py serve site`
 
@@ -41,7 +41,11 @@ Le son est un bip par seconde, plus aigu toutes les dix secondes : on entend la 
 Repartir de zéro : vider les données du site dans le navigateur.
 
 ## Ce que le serveur change à l'affichage
-Les fichiers sur le disque ne changent pas. Au moment de les envoyer, le serveur ajoute le bandeau et `noindex`, retire le script Google, dirige les sons vers le PC, interdit tout autre site (règle CSP) et neutralise les clics vers l'extérieur. Un lien neutralisé est noté dans la console.
+Les fichiers sur le disque ne changent pas. Au moment de les envoyer, le serveur ajoute le bandeau et `noindex`, retire le script Google et les `preconnect`, dirige les sons vers le PC, interdit tout autre site (règle CSP) et neutralise les clics vers l'extérieur. Un lien neutralisé est noté dans la console.
+
+## Limites connues du code, à ne pas prendre pour des pannes du paquet
+- « bita-hon » et « bitahon » donnent des résultats différents : le trait d'union vaut une espace.
+- Un texte tapé dans la recherche de l'accueil avant la fin du chargement attend la touche suivante.
 
 ## Ce que ce paquet ne montre pas
 Vrais sons, recherche dans les transcriptions, Espace rav, anciennes pages, pages Hiloula, Hitat et Hayom Yom, volume réel (42 187 cours, donc aucune mesure de vitesse), horaires de Chabbat et page du jour du Daf (services extérieurs), Safari et téléphones réels. Quelques noms de ravs restent dans le code public du site.
