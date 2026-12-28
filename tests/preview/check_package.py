@@ -22,6 +22,10 @@ a = ap.parse_args()
 bad = []
 
 
+# Hebrew in the output, also when Windows redirects it to a file.
+sys.stdout.reconfigure(encoding="utf-8")
+
+
 def check(name, ok, detail=""):
     print(("OK    " if ok else "ECHEC ") + name, detail, flush=True)
     if not ok:
