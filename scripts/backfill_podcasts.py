@@ -13,6 +13,7 @@ from process_podcasts import (
 )
 import backfill_rules as rules
 import video_availability as availability
+import pipeline_health as health
 
 BACKFILL_STATE_FILE = Path("backfill_state.json")
 RESCAN_DAYS = rules.RESCAN_DAYS  # re-scan channel for new videos after this many days
@@ -164,6 +165,7 @@ def backfill_channel(channel_cfg, processed, state):
                       + rec["next_check"] + " UTC, no slot used.")
                 save_backfill_state(state)
                 return 0
+            health.record_event("failed", slug, video_id, e)
             print("  [" + slug + "] ERROR: " + str(e))
             # Never drop the id silently (incident 30/11/2026: 15 videos lost
             # on a transient yt-dlp error, channel then reported complete).

@@ -375,6 +375,19 @@ jobs:
             --pending "${{ steps.ingest.outputs.pending }}" \
             --index-pending "${{ steps.fts.outputs.index_pending }}"
 
+      # Measured facts for the monitoring (last success, delay and gaps per
+      # channel). One JSON object outside the state prefix: no new generation,
+      # no deployment, and a failure here never changes the result of the run.
+      - name: Record the pipeline health (indicators)
+        if: always() && steps.gate.outputs.run != 'false' && steps.gate.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          python scripts/pipeline_health.py record --observed "$RUNNER_TEMP/gate-observed.json" \
+            --push-outcome "${{ steps.push.outcome }}" --push-unchanged "${{ steps.push.outputs.unchanged }}"
+
       - name: Snapshot retention (30 days, 90 with transcripts)
         if: steps.push.outcome == 'success'
         continue-on-error: true

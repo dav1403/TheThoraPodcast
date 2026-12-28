@@ -16,7 +16,9 @@ Mechanism
     queued items (`todo`) plus, per channel, yt_video_count - episodes in feed
     (scripts/backlog.py — the same figure is shown on the private dashboard).
     When nothing is pending, a zero run means "nothing to do", not a failure,
-    and the streak is left untouched.
+    and the streak is left untouched. Videos deferred by the backfill (upcoming,
+    live... see video_availability.py) are not work this run could have done:
+    they are not counted.
 
 State is persisted in feeds/ingest_state.json (committed by the workflow, which
 already stages the whole feeds/ directory).
@@ -77,7 +79,9 @@ def count_pending() -> int:
         if isinstance(ch, dict) and isinstance(ch.get("yt_video_count"), int):
             entries = load_json(FEEDS_DIR / f"{slug}.entries.json", [])
             counts[slug] = len(entries) if isinstance(entries, list) else 0
-    return pending_backlog(state, counts)["total"]
+    total = pending_backlog(state, counts)["total"]
+    deferred = sum(len(ch.get("deferred") or {}) for slug, ch in state.items() if slug in counts)
+    return max(0, total - deferred)
 
 
 def main() -> None:

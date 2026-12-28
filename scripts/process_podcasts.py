@@ -34,6 +34,7 @@ from feeds_util import (PODCAST_NS, itunes_image_url, plain_text, podcast_guid,
                         write_feed_if_changed)
 import channel_errors
 import video_availability as availability
+import pipeline_health as health
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -1078,13 +1079,16 @@ def process_channel(channel_cfg: dict, processed: dict, budget: int = 5) -> int:
                     # run and hand the untouched budget to the backfill step.
                     _flag_auth_error_if_needed(e)  # ensure /tmp/auth_error exists for the CI alert
                     AUTH_FAILED = True
+                    health.record_event("failed", slug, video["id"], e)
                     print(f"  AUTH ERROR: {e}")
                     print("  AUTH ERROR — skipping remaining downloads this run, budget preserved for backfill")
                     break
                 if availability.is_not_ready_error(e) and not_ready < NOT_READY_FREE_ATTEMPTS:
                     not_ready += 1
+                    health.record_event("not_ready", slug, video["id"], e)
                     print(f"  Recording not ready yet, retried next run (no slot used): {e}")
                     continue
+                health.record_event("failed", slug, video["id"], e)
                 print(f"  ERROR downloading/uploading: {e}")
                 slots_used += 1  # consume the slot — download was attempted, don't re-attempt this run
                 continue
@@ -1161,6 +1165,7 @@ def main():
     budget_remaining = args.budget
     errors = []
     channel_errors.reset()
+    health.events_path().unlink(missing_ok=True)
     for ch in channels:
         if budget_remaining <= 0:
             print(f"\nBudget exhausted — skipping remaining channels.")
