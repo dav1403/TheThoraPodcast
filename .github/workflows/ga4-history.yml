@@ -1,16 +1,13 @@
 name: GA4 history export (one shot)
 
 # TTP-03-A, D27.1. One-shot, read only, isolated from production.
-# Starts only when the request file below is pushed on the analytics branch:
-# a deliberate act, no schedule. (workflow_dispatch would require this file on
-# main.) Secrets given: read-only GA4 service account and read-only Cloudflare
+# DISARMED after the two passes of TTP-03-A.1: no push trigger, no schedule, and
+# workflow_dispatch does nothing while this file is absent from main. Secrets given: read-only GA4 service account and read-only Cloudflare
 # analytics token; no R2 key, no write permission. PUBLIC repository: no figure in the logs, and
 # the artifact can only be opened with a private key kept on the owner's PC. It is
 # deleted right after download (expires after one day anyway).
 on:
-  push:
-    branches: [ttp03/a-analytics]
-    paths: ['.github/ga4-export-request.json']
+  workflow_dispatch:
 
 permissions:
   contents: read
