@@ -1,5 +1,5 @@
 """Behaviour of the ingestion that must NOT change (reference before TTP-03-C),
-plus the reproduction of the December 2026 "upcoming video" defect."""
+plus the December 2026 "upcoming video" defect (744 slots lost on 49 runs)."""
 import pytest
 from ingest_harness import World
 
@@ -71,7 +71,6 @@ def test_api_error_does_not_lose_the_video(world):
     assert world.run_backfill(3) == ["old1"]
 
 
-@pytest.mark.xfail(strict=True, reason="December 2026 defect (744 slots lost on 49 runs), fixed by the next commit")
 def test_upcoming_video_does_not_eat_the_backfill_budget(world):
     """rav-benayahu-shmueli, 22-27/12/2026: one premiere waiting in the queue took a
     slot at every pass, so another channel's history advanced at half speed."""

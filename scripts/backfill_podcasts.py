@@ -12,6 +12,7 @@ from process_podcasts import (
     discover_channel_tab_ids, fetch_video_metadata, fetch_video_status,
 )
 import backfill_rules as rules
+import video_availability as availability
 
 BACKFILL_STATE_FILE = Path("backfill_state.json")
 RESCAN_DAYS = rules.RESCAN_DAYS  # re-scan channel for new videos after this many days
@@ -35,19 +36,17 @@ def discover_missing_videos(channel_id, already_done):
     print("    " + str(len(all_ids)) + " total on channel, " + str(len(missing)) + " not yet in feed.")
     return missing, len(all_ids)
 
-# Number of independent scan passes a video must be missing from the YouTube
-# API before we treat it as permanently gone and burn it into processed.json.
-ABSENT_CONFIRM_THRESHOLD = 2
-
 def get_video_info(video_id):
-    """Classify a video, distinguishing transient/premiere from confirmed-absent.
+    """(availability, video) - see process_podcasts.fetch_video_status.
 
-    Returns a (status, video) tuple:
-      ("ok", dict) | ("premiere", None) | ("absent", None).
     Raises on a transient API error so the caller can re-queue instead of
     burning the ID.
     """
     return fetch_video_status(video_id)
+
+def handled_count(processed_ids, feed_ids, ch_state):
+    """Ids that need no scan: imported, given up, or deferred with a date."""
+    return len(set(processed_ids) | set(feed_ids) | availability.waiting_ids(ch_state))
 
 def backfill_channel(channel_cfg, processed, state):
     slug = channel_cfg["slug"]
@@ -64,10 +63,15 @@ def backfill_channel(channel_cfg, processed, state):
 
     # Decide whether to run a fresh channel scan (see backfill_rules.scan_due):
     # never scanned, weekly, or daily while YouTube holds ids we don't have.
-    needs_rescan = rules.scan_due(ch_state, len(already_done), datetime.utcnow())
+    needs_rescan = rules.scan_due(
+        ch_state, handled_count(already_done, (), ch_state), datetime.utcnow())
 
     if needs_rescan:
         todo, yt_count = discover_missing_videos(channel_id, already_done)
+        waiting = availability.waiting_ids(ch_state)
+        if waiting:  # deferred: each one comes back by itself on its next check
+            todo = [v for v in todo if v not in waiting]
+            print("    " + str(len(waiting)) + " deferred (upcoming, live or not ready yet).")
         ch_state["last_scan"] = datetime.utcnow().isoformat()
         ch_state["yt_video_count"] = yt_count
         ch_state.pop("exhausted", None)  # clean up legacy flag
@@ -106,35 +110,25 @@ def backfill_channel(channel_cfg, processed, state):
         save_backfill_state(state)
         return 1
 
-    if status == "premiere":
-        # Live/upcoming Premiere — not yet downloadable. Re-queue, never burn.
-        print("  [" + slug + "] Video " + video_id + " is live/upcoming (premiere) - deferring.")
-        ch_state["todo"] = ch_state.get("todo", []) + [video_id]
-        save_backfill_state(state)
-        return 1
-
-    if status == "absent":
-        # Absent from the API response. Could still be a transient blip, so only
-        # confirm as permanently gone after ABSENT_CONFIRM_THRESHOLD passes.
-        misses = ch_state.setdefault("miss_counts", {})
-        misses[video_id] = misses.get(video_id, 0) + 1
-        if misses[video_id] >= ABSENT_CONFIRM_THRESHOLD:
+    if not status.ok:
+        # Not importable now. Out of the queue until its next check: no slot, no
+        # pause (744 slots were lost this way in December 2026), never burned
+        # as processed - except an absent video confirmed over several days.
+        rec = availability.defer(ch_state, video_id, status, datetime.utcnow())
+        if availability.confirmed_absent(rec, datetime.utcnow()):
             print("  [" + slug + "] Video " + video_id + " confirmed unavailable (private/deleted) after "
-                  + str(misses[video_id]) + " misses.")
-            misses.pop(video_id, None)
+                  + str(rec["checks"]) + " checks since " + rec["since"] + ".")
+            availability.forget(ch_state, video_id)
             save_backfill_state(state)
             processed.setdefault(slug, []).append(video_id)
             save_processed(processed)
             return 0
-        # First miss — re-queue for a confirmation pass rather than burning it.
-        print("  [" + slug + "] Video " + video_id + " missing from API (miss "
-              + str(misses[video_id]) + "/" + str(ABSENT_CONFIRM_THRESHOLD) + ") - will re-check.")
-        ch_state["todo"] = ch_state.get("todo", []) + [video_id]
+        print("  [" + slug + "] Video " + video_id + " not importable yet (" + status.status
+              + ") - deferred to " + rec["next_check"] + " UTC, no slot used.")
         save_backfill_state(state)
-        return 1
+        return 0
 
-    # status == "ok": clear any stale miss counter and proceed to download.
-    ch_state.get("miss_counts", {}).pop(video_id, None)
+    ch_state.pop("miss_counts", None)  # counter of the previous rule
     print("  [" + slug + "] Backfilling: " + video["title"] + " (" + video["published"][:10] + ")")
     channel_info = get_channel_info(channel_id)
     safe_title = "".join(c if c.isalnum() or c in "-_" else "_" for c in video["title"])
@@ -160,6 +154,16 @@ def backfill_channel(channel_cfg, processed, state):
             audio_url = upload_audio_to_r2(final_path, mp3_filename)
             print("  [" + slug + "] Uploaded -> " + audio_url)
         except Exception as e:
+            waited = (ch_state.get("deferred") or {}).get(video_id) or {}
+            if availability.is_not_ready_error(e) and \
+                    waited.get("checks", 0) < availability.NOT_READY_MAX_CHECKS:
+                rec = availability.defer(ch_state, video_id,
+                                         availability.Availability(availability.PROCESSING),
+                                         datetime.utcnow())
+                print("  [" + slug + "] Recording of " + video_id + " not ready - deferred to "
+                      + rec["next_check"] + " UTC, no slot used.")
+                save_backfill_state(state)
+                return 0
             print("  [" + slug + "] ERROR: " + str(e))
             # Never drop the id silently (incident 30/11/2026: 15 videos lost
             # on a transient yt-dlp error, channel then reported complete).
@@ -167,6 +171,7 @@ def backfill_channel(channel_cfg, processed, state):
                 print("  [" + slug + "] Re-queued " + video_id + " (attempt "
                       + str(ch_state["fail_counts"][video_id]) + "/" + str(rules.MAX_DOWNLOAD_ATTEMPTS) + ").")
             else:
+                availability.forget(ch_state, video_id)
                 print("  [" + slug + "] Giving up on " + video_id + " after "
                       + str(rules.MAX_DOWNLOAD_ATTEMPTS) + " attempts; retried at the next re-scan.")
             save_backfill_state(state)
@@ -182,6 +187,7 @@ def backfill_channel(channel_cfg, processed, state):
     processed.setdefault(slug, []).append(video["id"])
     save_processed(processed)
     rules.record_download_success(ch_state, video_id)
+    availability.forget(ch_state, video_id)
     save_backfill_state(state)
     save_feed_entries(feed_path, entries)
     build_rss_feed(channel_cfg, channel_info, entries, feed_path)
@@ -204,8 +210,14 @@ def main():
     feed_ids = {ch["slug"]: {e["video_id"] for e in load_feed_entries(FEEDS_DIR / (ch["slug"] + ".xml"))}
                 for ch in enabled}
     def is_done(slug):
-        n_done = len(set(processed.get(slug, [])) | feed_ids.get(slug, set()))
-        return rules.is_done(state.get(slug, {}), n_done, datetime.utcnow())
+        ch_state = state.get(slug, {})
+        n_done = handled_count(processed.get(slug, []), feed_ids.get(slug, set()), ch_state)
+        return rules.is_done(ch_state, n_done, datetime.utcnow())
+    waiting = {ch["slug"]: state[ch["slug"]] for ch in enabled if state.get(ch["slug"], {}).get("deferred")}
+    for slug, ch_state in waiting.items():  # deferred videos whose check is due, once per run
+        availability.release_due(ch_state, set(processed.get(slug, [])) | feed_ids[slug], datetime.utcnow())
+    if waiting:
+        save_backfill_state(state)
     if all(is_done(ch["slug"]) for ch in enabled):
         print("All channels fully backfilled.")
         return

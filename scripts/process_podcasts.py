@@ -33,6 +33,7 @@ from lxml import etree
 from feeds_util import (PODCAST_NS, itunes_image_url, plain_text, podcast_guid,
                         write_feed_if_changed)
 import channel_errors
+import video_availability as availability
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -254,19 +255,25 @@ def discover_channel_tab_ids(channel_id: str, tabs: tuple[str, ...] = ("/videos"
     return list(seen.keys())
 
 
+# `status` and `liveStreamingDetails` tell a live that has just ended (recording
+# not ready) from an ordinary video. Same quota cost: 1 unit per call.
+VIDEO_PARTS = "snippet,contentDetails,status,liveStreamingDetails"
+
+
 def fetch_video_metadata(video_ids: list[str]) -> list[dict]:
     """Hydrate video IDs into full metadata via youtube/v3/videos, preserving input order."""
     if not video_ids:
         return []
 
     by_id = {}
+    states = {}
     for chunk in _chunks(video_ids, 50):
         r = requests.get(
             "https://www.googleapis.com/youtube/v3/videos",
             params={
                 "key": API_KEY,
                 "id": ",".join(chunk),
-                "part": "snippet,contentDetails",
+                "part": VIDEO_PARTS,
                 "maxResults": 50,
             },
             timeout=20,
@@ -291,26 +298,29 @@ def fetch_video_metadata(video_ids: list[str]) -> list[dict]:
                 "duration":    _parse_iso8601_duration((item.get("contentDetails") or {}).get("duration", "")),
                 "live_status": snippet.get("liveBroadcastContent", "none"),
             }
+            states[vid_id] = availability.classify(item, datetime.now(timezone.utc)).status
 
     ordered = []
     for vid_id in video_ids:
         video = by_id.get(vid_id)
         if not video:
             continue
-        if video["live_status"] in ("live", "upcoming"):
+        status = states[vid_id]
+        if status in (availability.UPCOMING, availability.LIVE):
             print(f"  Skipping live/upcoming video: {vid_id} ({video['title'][:50]})")
+            continue
+        if status != availability.OK:
+            print(f"  Skipping video not available yet ({status}): {vid_id} ({video['title'][:50]})")
             continue
         ordered.append(video)
     return ordered
 
-def fetch_video_status(video_id: str) -> tuple[str, dict | None]:
+def fetch_video_status(video_id: str) -> tuple[availability.Availability, dict | None]:
     """Classify a single video for the backfill pipeline, distinguishing the
-    three cases that fetch_video_metadata() collapses into None.
+    cases that fetch_video_metadata() drops (see scripts/video_availability.py).
 
-    Returns:
-      ("ok", video_dict)  → normal, downloadable video (same shape as fetch_video_metadata).
-      ("premiere", None)  → live/upcoming (Premiere): not yet downloadable, retry later.
-      ("absent", None)    → video absent from the API response (deleted/private/unlisted).
+    Returns (availability, video): `video` has the shape of fetch_video_metadata
+    and is None unless availability.ok.
 
     Raises Exception on a transient API error so the caller can re-queue and
     retry rather than burning the ID into processed.json.
@@ -320,7 +330,7 @@ def fetch_video_status(video_id: str) -> tuple[str, dict | None]:
         params={
             "key": API_KEY,
             "id": video_id,
-            "part": "snippet,contentDetails",
+            "part": VIDEO_PARTS,
             "maxResults": 1,
         },
         timeout=20,
@@ -331,17 +341,14 @@ def fetch_video_status(video_id: str) -> tuple[str, dict | None]:
         raise Exception(f"YouTube API error: {data['error']['message']}")
 
     items = data.get("items", [])
-    if not items:
-        return ("absent", None)
+    state = availability.classify(items[0] if items else None, datetime.now(timezone.utc))
+    if not state.ok:
+        return (state, None)
 
     item = items[0]
     snippet = item.get("snippet", {})
     thumbs = snippet.get("thumbnails", {})
     vid_id = item.get("id") or video_id
-    live_status = snippet.get("liveBroadcastContent", "none")
-    if live_status in ("live", "upcoming"):
-        return ("premiere", None)
-
     video = {
         "id":          vid_id,
         "title":       html.unescape(snippet.get("title", "")),
@@ -350,9 +357,9 @@ def fetch_video_status(video_id: str) -> tuple[str, dict | None]:
         "thumbnail":   _best_thumbnail_url(thumbs),
         "url":         f"https://www.youtube.com/watch?v={vid_id}",
         "duration":    _parse_iso8601_duration((item.get("contentDetails") or {}).get("duration", "")),
-        "live_status": live_status,
+        "live_status": snippet.get("liveBroadcastContent", "none"),
     }
-    return ("ok", video)
+    return (state, video)
 
 def get_channel_info(channel_id: str) -> dict:
     """
@@ -995,6 +1002,11 @@ def save_processed(data: dict):
 # Per-channel processing
 # ---------------------------------------------------------------------------
 
+# A recording that is not ready costs no slot, up to this many per channel and
+# per run: beyond that the normal budget applies, so refusals cannot pile up.
+NOT_READY_FREE_ATTEMPTS = 5
+
+
 def process_channel(channel_cfg: dict, processed: dict, budget: int = 5) -> int:
     global AUTH_FAILED
     slug       = channel_cfg["slug"]
@@ -1029,6 +1041,7 @@ def process_channel(channel_cfg: dict, processed: dict, budget: int = 5) -> int:
     print(f"  Found {len(new_videos)} new video(s).")
 
     slots_used = 0
+    not_ready = 0
     for video in new_videos:
         if slots_used >= budget:
             print(f"  Budget reached, deferring remaining new videos to next run.")
@@ -1068,6 +1081,10 @@ def process_channel(channel_cfg: dict, processed: dict, budget: int = 5) -> int:
                     print(f"  AUTH ERROR: {e}")
                     print("  AUTH ERROR — skipping remaining downloads this run, budget preserved for backfill")
                     break
+                if availability.is_not_ready_error(e) and not_ready < NOT_READY_FREE_ATTEMPTS:
+                    not_ready += 1
+                    print(f"  Recording not ready yet, retried next run (no slot used): {e}")
+                    continue
                 print(f"  ERROR downloading/uploading: {e}")
                 slots_used += 1  # consume the slot — download was attempted, don't re-attempt this run
                 continue

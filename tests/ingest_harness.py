@@ -224,4 +224,5 @@ class World:
         return [e["video_id"] for e in json.loads(p.read_text(encoding="utf-8"))] if p.exists() else []
 
     def processed(self, slug: str) -> list[str]:
-        return json.loads(Path("processed.json").read_text(encoding="utf-8")).get(slug, [])
+        p = Path("processed.json")
+        return json.loads(p.read_text(encoding="utf-8")).get(slug, []) if p.exists() else []
