@@ -8,14 +8,15 @@ Règles : `scripts/video_availability.py`. Suivi : `backfill_state.json[chaîne]
 
 | Situation sur YouTube | Statut | Prochaine vérification |
 |---|---|---|
-| Première ou direct annoncé | `upcoming` | à l'heure annoncée + 15 min, au plus tard 24 h ; 7 j si la date est dépassée de plus d'un mois |
+| Première ou direct annoncé | `upcoming` | à l'heure annoncée + 15 min, au plus tard 24 h ; en retard : après un délai égal au retard (30 min à 24 h) ; 7 j au-delà d'un mois |
 | Direct en cours | `live` | 1, 2, 4 puis 6 h |
-| Direct terminé, enregistrement pas prêt | `processing` | 1, 2, 4, 8 puis 12 h ; tentée quand même après 48 h |
+| Direct terminé, enregistrement pas prêt | `processing` | 1, 2, 4, 8 puis 12 h ; tentée quand même après 48 h ; une fois par semaine après 12 essais, sans fin |
 | Titre ou date manquants | `incomplete` | 1, 2, 4… 24 h |
 | Privée, supprimée, absente de l'API | `absent` | chaque jour ; abandonnée après 3 vérifications sur au moins 72 h |
 
 Une vidéo reportée ne prend aucune place du budget, n'entraîne aucune pause et
-n'est pas marquée comme traitée. L'étape des nouveautés la voit aussi : elle
+n'est pas marquée comme traitée (au-delà de 5 refus « pas prêt » dans une
+exécution, chaque refus reprend une place et une pause, pour ménager YouTube). L'étape des nouveautés la voit aussi : elle
 peut l'importer avant la date prévue.
 
 ## 2. Relevé de santé
@@ -56,7 +57,10 @@ mémoire). Sortie unique : le journal du Worker. Variables : `MONITOR_MODE`
 et lance une exécution seulement si aucune n'a réussi, ni n'est en cours, dans
 l'intervalle voulu. `RUNS_PER_DAY` : 6, 12, 16, 24 ou 48. `SCHEDULER_MODE` :
 `simulate` (écrit ses décisions) ou `dispatch` (lance réellement). Les
-déclencheurs GitHub restent en place, en secours.
+déclencheurs GitHub restent en place, en secours. Un échec isolé est relancé dans
+l'heure ; plusieurs de suite gardent le rythme normal. Une exécution ouverte depuis
+plus de 7 h ne bloque plus. Une liste GitHub vieille de 3 jours est ignorée : le
+Worker revient à des heures fixes.
 
 ## 5. Suspendre l'import d'une chaîne
 
