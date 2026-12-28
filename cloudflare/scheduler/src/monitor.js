@@ -25,7 +25,8 @@ const H = 3600e3;
 export const DEFAULTS = {
   // Replayed on 90 real days (29/09-27/12/2026, 5-6 runs a day obtained out of
   // 48): 6 h = 86 alerts, 56 of them over within 2 h; 12 h = 8 alerts. To be
-  // lowered with the external scheduler (NO_SUCCESS_HOURS).
+  // lowered to 4 with the external scheduler (NO_SUCCESS_HOURS): simulated at
+  // 12 runs a day with 5 % failures, 3 h = 11 alerts a quarter, 4 h = 1.
   noSuccessH: 12,
   stuckH: 2.5,          // longest useful run is ~65 min; the state lease lasts 200 min
   failedRuns: 2,        // consecutive failed runs with nothing published

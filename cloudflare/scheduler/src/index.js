@@ -10,13 +10,18 @@
  *
  * Each JOB says which workflow to start and at which UTC minutes/hours. One cron
  * trigger (every 30 min, see wrangler.toml) drives them all, so the Free plan's
- * 5 cron triggers per account are not used up.
+ * 5 cron triggers per account are not used up. A job with `freshness` is started
+ * only when no recent run did the work (schedule.js, RUNS_PER_DAY).
+ *
+ * SCHEDULER_MODE = "simulate" (default): decisions are logged, nothing is
+ * started. "dispatch" starts the workflows.
  *
  * Secret: GH_TOKEN — fine-grained GitHub token, repository TheThoraPodcast only,
  * permission "Actions: Read and write". Set by .github/workflows/deploy-cloudflare-scheduler.yml.
  */
 
-import { runMonitor } from './monitor_io.js';
+import { runMonitor, listRuns } from './monitor_io.js';
+import { cadence, decide } from './schedule.js';
 
 const REPO = 'dav1403/TheThoraPodcast';
 const REF = 'main';
@@ -29,7 +34,8 @@ export const JOBS = [
     // scheduled=true: the pipeline gate treats this as a scheduled run and stops
     // in ~30 s when there is nothing new (see scripts/pipeline_gate.py gate_event).
     inputs: { reason: 'cloudflare-scheduler', scheduled: 'true' },
-    match: () => true, // every invocation, i.e. every 30 min
+    match: () => true, // looked at on every invocation, i.e. every 30 min
+    freshness: true,
   },
 ];
 
@@ -58,6 +64,16 @@ export async function dispatch(job, token, fetchImpl = fetch) {
   return res.status;
 }
 
+/** Which of the due jobs to start now, with the reason. */
+export async function plan(jobs, now, env, fetchImpl = fetch) {
+  return Promise.all(jobs.map(async (job) => {
+    if (!job.freshness) return { job, dispatch: true, reason: 'fixed schedule' };
+    let runs = null;
+    try { runs = await listRuns(job.workflow, env.GH_TOKEN, fetchImpl); } catch (e) { console.error(`plan: ${e.message}`); }
+    return { job, ...decide({ now, runs, runsPerDay: cadence(env.RUNS_PER_DAY) }) };
+  }));
+}
+
 export default {
   async scheduled(event, env, ctx) {
     // Observes and logs only (off by default); never prevents a dispatch.
@@ -67,7 +83,11 @@ export default {
       return;
     }
     const date = new Date(event.scheduledTime);
-    const jobs = dueJobs(date);
+    const plans = await plan(dueJobs(date), event.scheduledTime, env);
+    const live = env.SCHEDULER_MODE === 'dispatch';
+    plans.forEach((p) => console.log(`${live ? '' : '[simulation] '}${p.dispatch ? 'start' : 'wait'}: ${p.job.name} (${p.reason})`));
+    if (!live) return;
+    const jobs = plans.filter((p) => p.dispatch).map((p) => p.job);
     const results = await Promise.allSettled(jobs.map((j) => dispatch(j, env.GH_TOKEN)));
     results.forEach((r, i) => {
       if (r.status === 'fulfilled') console.log(`dispatched: ${jobs[i].name}`);

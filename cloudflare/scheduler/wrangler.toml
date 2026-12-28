@@ -11,6 +11,10 @@ crons = ["7,37 * * * *"]
 # Monitoring: "off" or "simulate" (log only, no notification of any kind).
 # "simulate" also needs a KV namespace bound as MONITOR_STATE.
 [vars]
+# "simulate" logs the decisions, "dispatch" really starts the pipeline.
+SCHEDULER_MODE = "simulate"
+# 6, 12, 16, 24 or 48 (anything else = 12).
+RUNS_PER_DAY = "12"
 MONITOR_MODE = "off"
 HEALTH_URL = "https://pub-a5fae25ce5124edebe0bf7393f72823c.r2.dev/_state-health.json"
 NO_SUCCESS_HOURS = "12"
