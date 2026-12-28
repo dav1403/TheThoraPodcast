@@ -55,7 +55,7 @@ def test_seconds_follow_the_clock_not_the_speed(metered, base, speed):
     t0 = metered.evaluate("performance.now()")
     metered.wait_for_timeout(4000)
     metered.click("#ttp-play-btn")
-    metered.wait_for_timeout(300)
+    metered.wait_for_function("__sent.some(e => e[0] === 'audio_listen')", timeout=5000)
     real = (metered.evaluate("performance.now()") - t0) / 1000
     rows = sent(metered, "audio_listen")
     listened, content = sum(r["listen_s"] for r in rows), sum(r["content_s"] for r in rows)

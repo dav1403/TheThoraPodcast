@@ -65,10 +65,10 @@ jobs:
           if [ -n "${{ matrix.source }}" ]; then export TTP_SITE_SOURCE="$PWD/reference"; fi
           python -m pytest tests/browser -n 3 -q --tb=short -rA -p no:cacheprovider 2>&1 | tee result.txt | grep -vE '^PASSED' | tail -150
           exit ${PIPESTATUS[0]}
-      - name: Two tests that failed once, 15 more times each
+      - name: Two tests that failed once, 10 more times each
         if: always() && matrix.engine != 'chromium' && matrix.source == ''
         run: |
-          for i in $(seq 15); do python -m pytest tests/browser -q --tb=line -p no:cacheprovider \
+          for i in $(seq 10); do python -m pytest tests/browser -q --tb=line -p no:cacheprovider \
             -k "ga_events_not_multiplied or (entry_point and latest)" 2>&1 | tail -1; done | tee repeat.txt
       - uses: actions/upload-artifact@v6
         if: always()

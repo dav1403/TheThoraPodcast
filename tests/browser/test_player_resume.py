@@ -81,6 +81,8 @@ def play_from(page, base, where):
                       "    : document.querySelector('.hero-play')).click(); }", ID)
     elif where == "latest":
         page.goto(f"{base}/derniers-cours.html")
+        page.wait_for_selector(f".play-btn[data-ep-id='{ID}']")
+        page.wait_for_timeout(300)      # a started class gets its "left" line 25 ms later: the row moves
         page.click(f".play-btn[data-ep-id='{ID}']")
     elif where == "favorites":
         url = ep_url(page, base, EP)
