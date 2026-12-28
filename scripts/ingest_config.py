@@ -39,6 +39,7 @@ import tempfile
 from pathlib import Path
 
 CHANNELS_FILE = "channels.json"
+SCRATCH_DIRS = ("tmp_audio", "__pycache__")  # losing them with the view is fine
 
 
 def ingest_enabled(channel: dict) -> bool:
@@ -84,7 +85,8 @@ def run(command: list[str], root: Path = Path(".")) -> int:
         code = subprocess.run(command, cwd=view).returncode
         # A file created at the top of the view would be lost with it: say so.
         for item in view.iterdir():
-            if not item.is_symlink() and item.is_file() and item.name != CHANNELS_FILE:
+            lost_dir = item.is_dir() and item.name not in SCRATCH_DIRS and any(item.iterdir())
+            if not item.is_symlink() and (item.is_file() or lost_dir) and item.name != CHANNELS_FILE:
                 print(f"::error::{item.name} was written outside the repository by {command[-1]}")
                 code = code or 1
         return code

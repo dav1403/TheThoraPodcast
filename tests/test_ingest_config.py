@@ -216,3 +216,13 @@ def test_filter_for_the_gate(repo, monkeypatch):
     monkeypatch.chdir(repo)
     assert ic.main(["filter", "--out", "f.json"]) == 0
     assert [c["slug"] for c in json.loads(Path("f.json").read_text())] == ["b"]
+
+
+def test_a_folder_created_outside_the_repository_is_reported(tmp_path, capsys):
+    """Suspended channel: a step run from the temporary view must not lose files."""
+    import json
+    import ingest_config
+    (tmp_path / "channels.json").write_text(json.dumps([{"slug": "a", "ingest": False}, {"slug": "b"}]))
+    code = "import os,sys; os.makedirs(sys.argv[1]); open(sys.argv[1]+'/f','w').close()"
+    assert ingest_config.run([sys.executable, "-c", code, "artwork"], tmp_path) == 1
+    assert ingest_config.run([sys.executable, "-c", code, "tmp_audio"], tmp_path) == 0
