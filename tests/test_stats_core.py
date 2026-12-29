@@ -142,14 +142,14 @@ def test_page_slug(path, slug):
 def test_parse_r2_hourly():
     payload = {"data": {"viewer": {"accounts": [{"r2OperationsAdaptiveGroups": [
         {"sum": {"requests": 3}, "dimensions": {"objectName": "thetorahpodcast/AAAAAAAAAAA_x.mp3",
-                                                "datetimeHour": "2026-12-05T01:00:00Z"}},
+                                                "datetimeHour": "2026-12-05T01:00:00Z", "eyeballRegion": "WEUR"}},
         {"sum": {"requests": 2}, "dimensions": {"objectName": "AAAAAAAAAAA_y.mp3",
                                                 "datetimeHour": "2026-12-05T02:00:00Z"}},
         {"sum": {"requests": 9}, "dimensions": {"objectName": "_state/home.json",
                                                 "datetimeHour": "2026-12-05T01:00:00Z"}},
     ]}]}}}
-    assert sources.parse_r2_hourly(payload) == [("AAAAAAAAAAA", "2026-12-05T01:00:00Z", 3),
-                                                 ("AAAAAAAAAAA", "2026-12-05T02:00:00Z", 2)]
+    assert sources.parse_r2_hourly(payload) == [("AAAAAAAAAAA", "2026-12-05T01:00:00Z", "WEUR", 3),
+                                                 ("AAAAAAAAAAA", "2026-12-05T02:00:00Z", "", 2)]
     with pytest.raises(RuntimeError):
         sources.parse_r2_hourly({"errors": [{"message": "unknown field"}]})
 
@@ -160,25 +160,44 @@ def _h(i):
 
 def test_downloads_listener_range_requests_count_once():
     # one listener seeking: 94 Range requests in one hour = 1 download
-    assert core.downloads_from_hourly({("A" * 11, _h(16)): 94}) == {"A" * 11: 1}
+    assert core.downloads_from_hourly({("A" * 11, _h(16), "ME"): 94}) == {"A" * 11: 1}
     # two separate listening hours = 2
-    assert core.downloads_from_hourly({("A" * 11, _h(9)): 3, ("A" * 11, _h(20)): 1}) == {"A" * 11: 2}
+    assert core.downloads_from_hourly({("A" * 11, _h(9), "ME"): 3, ("A" * 11, _h(20), "ME"): 1}) == {"A" * 11: 2}
+    # same file, same hour, two regions = still 1
+    assert core.downloads_from_hourly({("A" * 11, _h(9), "ME"): 3, ("A" * 11, _h(9), "WEUR"): 1}) == {"A" * 11: 1}
 
 
 def test_downloads_bulk_hour_is_filtered():
     # crawler hour: 1 100 files, some with Range requests -> ignored entirely
-    cells = {(f"{i:011d}", _h(1)): (8 if i % 2 else 1) for i in range(1100)}
-    cells[("Q" * 11, _h(10))] = 1            # a normal hour: kept
-    cells.update({(f"n{i:010d}", _h(11)): 3 for i in range(core.BULK_FILES_PER_HOUR)})
+    cells = {(f"{i:011d}", _h(1), "ENAM"): (8 if i % 2 else 1) for i in range(1100)}
+    cells[("Q" * 11, _h(10), "ENAM")] = 1            # a normal hour: kept
+    cells.update({(f"n{i:010d}", _h(11), "ENAM"): 3 for i in range(core.BULK_FILES_PER_HOUR)})
     out = core.downloads_from_hourly(cells)
     assert out["Q" * 11] == 1
     assert len(out) == 1 + core.BULK_FILES_PER_HOUR   # at the threshold: kept
 
 
+def test_downloads_crawl_in_one_region_keeps_the_others():
+    # Since 22/12/2026: a crawler reads ~650 files an hour from North America,
+    # day and night. Listeners elsewhere must still be counted, every hour.
+    cells = {(f"{h:02d}{i:09d}", _h(h), "ENAM"): 1 for h in range(24) for i in range(650)}
+    assert core.downloads_from_hourly(cells) == {}
+    cells.update({(f"i{h:02d}{i:08d}", _h(h), "ME"): 2 for h in range(24) for i in range(5)})
+    cells.update({(f"f{h:02d}{i:08d}", _h(h), "WEUR"): 1 for h in range(24) for i in range(20)})
+    out = core.downloads_from_hourly(cells)
+    assert sum(out.values()) == 24 * 25 and all(v[0] in "if" for v in out)
+
+
+def test_downloads_quiet_regions_are_not_added_up():
+    # 5 regions with 60 files each: 300 files in the hour, but no crawl anywhere
+    cells = {(f"{r[:2]}{i:09d}", _h(8), r): 1 for r in ("ME", "WEUR", "EEUR", "SAM", "AFR") for i in range(60)}
+    assert sum(core.downloads_from_hourly(cells).values()) == 300
+
+
 def test_downloads_hourly_poller_counts_one():
-    cells = {("P" * 11, _h(i)): 1 for i in range(24)}
+    cells = {("P" * 11, _h(i), "WEUR"): 1 for i in range(24)}
     assert core.downloads_from_hourly(cells) == {"P" * 11: 1}
-    cells = {("R" * 11, _h(i)): 1 for i in range(19)}   # below the threshold: real hours
+    cells = {("R" * 11, _h(i), "WEUR"): 1 for i in range(19)}   # below the threshold: real hours
     assert core.downloads_from_hourly(cells) == {"R" * 11: 19}
 
 
@@ -197,12 +216,13 @@ def test_fetch_r2_downloads_splits_full_windows(monkeypatch):
 
     class Sess:
         def post(self, url, timeout, headers, json):
+            assert "eyeballRegion" in json["query"]
             v = json["variables"]; calls.append((v["start"], v["end"]))
             hours = (int(v["end"][11:13]) or 24) - int(v["start"][11:13])
             n = 3 if hours > 6 else 1          # "full" until the window is <= 6 h
             return Resp([{"sum": {"requests": 1},
                           "dimensions": {"objectName": f"V{v['start'][11:13]}{i:08d}_t.mp3",
-                                         "datetimeHour": v["start"]}} for i in range(n)])
+                                         "datetimeHour": v["start"], "eyeballRegion": "ME"}} for i in range(n)])
 
     out = sources.fetch_r2_downloads([date(2026, 12, 5)], session=Sess())
     assert len(calls) > 1 and calls[0] == ("2026-12-05T00:00:00Z", "2026-12-06T00:00:00Z")

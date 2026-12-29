@@ -225,29 +225,37 @@ def video_id_from_object(name: str) -> str | None:
 #   * one client re-downloads 13 files every ~61 min, 24 h a day;
 #   * a real listener issues several Range requests (206) while seeking.
 # Counting raw requests showed ~8 000 "downloads"/day, mostly robots.
-BULK_FILES_PER_HOUR = 100   # distinct files in one hour above this = crawl
+#
+# Measured again 29/12/2026 over 29/11-28/12, with Cloudflare's `eyeballRegion`:
+# crawls now run almost round the clock, but from one region at a time (North
+# America above all, sometimes Asia). Judging the hour as a whole threw away 163
+# of the 168 hours since 22/12, with every listener of the other regions. Each
+# (hour, region) is therefore judged on its own. In 30 days, Western Europe and
+# the Middle East never went above the threshold.
+BULK_FILES_PER_HOUR = 100   # distinct files in one hour and region above this = crawl
 POLLER_MIN_HOURS = 20       # active in >= 20 hours of a day = periodic robot
 
 
-def downloads_from_hourly(cells: dict[tuple[str, str], int]) -> dict[str, int]:
+def downloads_from_hourly(cells: dict[tuple[str, str, str], int]) -> dict[str, int]:
     """One day of R2 reads -> {video_id: downloads}.
 
-    `cells` maps (video_id, hour) -> GetObject requests in that hour. A
-    download is one (file, hour) with activity, so the Range requests of one
-    listener count once. Hours where more than BULK_FILES_PER_HOUR distinct
-    files were read are a crawl and are ignored entirely (a crawler with Range
-    requests cannot be told apart from listeners within that hour; the few
-    real listens lost are negligible next to the thousands of fake ones). A
-    file active in POLLER_MIN_HOURS or more hours counts 1 for the day.
+    `cells` maps (video_id, hour, region) -> GetObject requests. A download is
+    one (file, hour) with activity, so the Range requests of one listener count
+    once, even when seen from two regions. When more than BULK_FILES_PER_HOUR
+    distinct files were read from one region in one hour, that region is being
+    crawled and is ignored for that hour only: the other regions still count (a
+    crawler cannot be told apart from listeners of the same region and hour,
+    who are lost). A file active in POLLER_MIN_HOURS or more hours counts 1 for
+    the day.
     """
-    files_per_hour: dict[str, int] = {}
-    for (vid, hour), n in cells.items():
+    files_of: dict[tuple[str, str], int] = {}
+    for (_, hour, region), n in cells.items():
         if n > 0:
-            files_per_hour[hour] = files_per_hour.get(hour, 0) + 1
+            files_of[hour, region] = files_of.get((hour, region), 0) + 1
+    kept = {(vid, hour) for (vid, hour, region), n in cells.items()
+            if n > 0 and files_of[hour, region] <= BULK_FILES_PER_HOUR}
     hours_of: dict[str, int] = {}
-    for (vid, hour), n in cells.items():
-        if n <= 0 or files_per_hour[hour] > BULK_FILES_PER_HOUR:
-            continue
+    for vid, _ in kept:
         hours_of[vid] = hours_of.get(vid, 0) + 1
     return {v: (1 if h >= POLLER_MIN_HOURS else h) for v, h in hours_of.items()}
 

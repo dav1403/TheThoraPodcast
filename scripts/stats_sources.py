@@ -5,7 +5,7 @@ inactive and the pipeline goes on with the others (never a silent zero: the
 workflow summary lists which sources ran).
 
   * Cloudflare R2 downloads — GraphQL Analytics dataset
-    `r2OperationsAdaptiveGroups` (GetObject requests per object and hour),
+    `r2OperationsAdaptiveGroups` (GetObject requests per object, hour and region),
     turned into listening sessions by stats_core.downloads_from_hourly
     (robots and Range requests filtered out).
     Needs CF_API_TOKEN (permission "Account Analytics: Read"). The account id
@@ -62,7 +62,7 @@ query R2Hourly($account: string!, $start: Time!, $end: Time!, $bucket: string!, 
                  objectName_like: "%.mp3"}
       ) {
         sum { requests }
-        dimensions { objectName datetimeHour }
+        dimensions { objectName datetimeHour eyeballRegion }
       }
     }
   }
@@ -71,8 +71,8 @@ query R2Hourly($account: string!, $start: Time!, $end: Time!, $bucket: string!, 
 R2_LIMIT = 10000
 
 
-def parse_r2_hourly(payload: dict) -> list[tuple[str, str, int]]:
-    """GraphQL response -> [(video_id, hour, requests)] (non-MP3 objects ignored)."""
+def parse_r2_hourly(payload: dict) -> list[tuple[str, str, str, int]]:
+    """GraphQL response -> [(video_id, hour, region, requests)] (non-MP3 objects ignored)."""
     if payload.get("errors"):
         msgs = "; ".join(str(e.get("message")) for e in payload["errors"])
         raise RuntimeError(f"Cloudflare GraphQL error: {msgs}")
@@ -84,7 +84,7 @@ def parse_r2_hourly(payload: dict) -> list[tuple[str, str, int]]:
             vid = core.video_id_from_object(dims.get("objectName") or "")
             n = int(((g.get("sum") or {}).get("requests")) or 0)
             if vid and n > 0:
-                out.append((vid, str(dims.get("datetimeHour") or ""), n))
+                out.append((vid, str(dims.get("datetimeHour") or ""), str(dims.get("eyeballRegion") or ""), n))
     return out
 
 
@@ -99,7 +99,7 @@ def fetch_r2_downloads(days: list[date], session=None) -> dict[str, dict[str, in
     import requests
     s = session or requests.Session()
 
-    def window(start: datetime, end: datetime) -> list[tuple[str, str, int]]:
+    def window(start: datetime, end: datetime) -> list[tuple[str, str, str, int]]:
         """Rows of [start, end); a window that hits the row limit is split in two."""
         r = s.post(CF_GRAPHQL, timeout=60,
                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
@@ -127,9 +127,9 @@ def fetch_r2_downloads(days: list[date], session=None) -> dict[str, dict[str, in
     out = {}
     for d in days:
         start = datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
-        cells: dict[tuple[str, str], int] = {}
-        for vid, hour, n in window(start, start + timedelta(days=1)):
-            cells[(vid, hour)] = cells.get((vid, hour), 0) + n
+        cells: dict[tuple[str, str, str], int] = {}
+        for vid, hour, region, n in window(start, start + timedelta(days=1)):
+            cells[(vid, hour, region)] = cells.get((vid, hour, region), 0) + n
         out[d.isoformat()] = core.downloads_from_hourly(cells)
     return out
 
