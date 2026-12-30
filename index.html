@@ -1521,7 +1521,7 @@
 
     const sub = document.getElementById('nav-rabbis-submenu');
     if (sub) sub.innerHTML = [
-      ...channels.map(ch => `<a href="${escapeHtml(ch.slug)}.html">${escapeHtml(ch.name)}</a>`),
+      ...channels.map(ch => `<a href="${escapeHtml(ch.slug.toLowerCase())}.html">${escapeHtml(ch.name)}</a>`),
       ...speakers.map(sp => `<a href="${escapeHtml(sp.slug)}.html">${escapeHtml(sp.name)}</a>`)
     ].join('');
 

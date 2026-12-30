@@ -13,6 +13,7 @@ import pytest
 
 import page_names as pn
 import title_resync as tr
+from conftest import read_sitemaps
 
 ROOT = Path(__file__).resolve().parents[1]
 SLUG = "rav-x"
@@ -139,7 +140,7 @@ def _collide(workdir):
 def test_full_generation_one_page_per_class(gen, fixture_workdir):
     guest = _collide(fixture_workdir)
     gen.main()
-    locs = re.findall(r"<loc>(.*?)</loc>", (fixture_workdir / "sitemap.xml").read_text(encoding="utf-8"))
+    locs = re.findall(r"<loc>(.*?)</loc>", read_sitemaps(fixture_workdir))
     assert len(locs) == len(set(locs))
     index = json.loads((fixture_workdir / "search-index.json").read_text(encoding="utf-8"))
     assert len(index) == len({e["u"] for e in index})
@@ -165,7 +166,7 @@ def test_full_generation_one_page_per_class(gen, fixture_workdir):
     gen.main()
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
     assert set(locs) == set(re.findall(
-        r"<loc>(.*?)</loc>", (fixture_workdir / "sitemap.xml").read_text(encoding="utf-8")))
+        r"<loc>(.*?)</loc>", read_sitemaps(fixture_workdir)))
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node not available")

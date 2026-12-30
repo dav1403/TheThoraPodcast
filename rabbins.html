@@ -1002,7 +1002,7 @@
         .map(it => ({ ...it, count: dataBySlug[it.slug] ? rowCount(dataBySlug[it.slug]) : 0 }))
         .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
       sub.innerHTML = navItems
-        .map(it => `<a href="${escapeHtml(it.slug)}.html">${escapeHtml(it.name)}${it.count ? ` (${it.count})` : ''}</a>`)
+        .map(it => `<a href="${escapeHtml(it.slug.toLowerCase())}.html">${escapeHtml(it.name)}${it.count ? ` (${it.count})` : ''}</a>`)
         .join('') + `<a class="nav-submenu-all" href="rabbins.html">Tous les rabbins →</a>`;
     }
 

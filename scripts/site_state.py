@@ -83,6 +83,7 @@ SNAPSHOT_EXCLUDE_PREFIXES = ("feeds/transcripts/",)
 
 # Root outputs of scripts/generate_channel_pages.py (see its main()).
 GENERATED_ROOT_FILES = ("sitemap.xml", "home.json", "latest.json", "search-index.json")
+GENERATED_ROOT_DIRS = ("sitemaps",)
 # mobile/*.json are written by build_mobile_index.py, EXCEPT these sources.
 MOBILE_SOURCE_JSON = ("package.json",)
 
@@ -185,6 +186,7 @@ def sparse_patterns(channels: list[dict], speakers: list[dict]) -> list[str]:
     pats += [f"!/{d}/" for d in STATE_DIRS]
     pats += [f"!/{f}" for f in STATE_FILES]
     pats += [f"!/{f}" for f in GENERATED_ROOT_FILES]
+    pats += [f"!/{d}/" for d in GENERATED_ROOT_DIRS]
     pats.append("!/mobile/*.json")
     pats += [f"/mobile/{f}" for f in MOBILE_SOURCE_JSON]
     for slug in slugs_from(channels, speakers):

@@ -7,6 +7,8 @@ Two defects measured on the live dataset (18/08/2026) are guarded here:
     an empty file when YouTube has no captions), which used to be advertised in
     sitemap.xml at the priority reserved for pages carrying real text.
 """
+from conftest import read_sitemaps
+
 
 LESSON = (
     "Nous allons étudier ce soir la paracha de la semaine, et plus précisément "
@@ -64,7 +66,7 @@ def test_sitemap_priority_ignores_empty_transcript_placeholders(
     (tdir / f"{placeholder['video_id']}.txt").write_text("", encoding="utf-8")
 
     gen.update_sitemap([(ch["slug"], entries) for ch, entries in all_data])
-    sitemap = (fixture_workdir / "sitemap.xml").read_text(encoding="utf-8")
+    sitemap = read_sitemaps(fixture_workdir)
 
     def priority_of(ep, slug):
         loc = f"{gen.BASE_URL}/{gen.ep_path(slug, ep)}"

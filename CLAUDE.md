@@ -165,7 +165,9 @@ GitHub does not fire `workflow_run` for those.
 ## Static Pages
 
 The site has two types of pages:
-- **Generated** by `generate_channel_pages.py`: `<slug>.html`, `<slug>/<ep>.html`, `sitemap.xml`
+- **Generated** by `generate_channel_pages.py`: `<slug>.html`, `<slug>/<ep>.html`, `sitemap.xml` (an index of
+  `sitemaps/pages.xml` + one `sitemaps/<rav>.xml` per rav); it also writes the rav
+  links into the Rabbins dropdown of `index.html`, `rabbins.html`, `themes.html`
 - **Static/manual**: `index.html`, `links.html`, `derniers-cours.html`, `parasha.html`,
   `themes.html`, `daf-hayomi.html`
 

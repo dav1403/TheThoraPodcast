@@ -30,6 +30,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -894,7 +895,9 @@ def cmd_verify2(args) -> int:
     chans = json.loads(check("channels.json").decode("utf-8-sig") or "[]")
     if chans:
         check(f"artwork/thumb/{chans[0]['slug']}.webp", "image/webp")
-    check("sitemap.xml", "application/xml")
+    index = check("sitemap.xml", "application/xml").decode("utf-8", "replace")
+    for child in re.findall(r"<loc>\s*https?://[^/<]+/(sitemaps/[^<\s]+)", index):
+        check(child, "application/xml")
     check("index.html", "text/html")
     check("", "text/html")
     latest = json.loads(check("latest.json").decode("utf-8-sig") or "{}")

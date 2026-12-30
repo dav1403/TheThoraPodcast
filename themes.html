@@ -774,7 +774,7 @@
 
     const sub = document.getElementById('nav-rabbis-submenu');
     if (sub) sub.innerHTML = allData.map(({ ch }) =>
-      `<a href="${escapeHtml(ch.slug)}.html">${escapeHtml(ch.name)}</a>`
+      `<a href="${escapeHtml(ch.slug.toLowerCase())}.html">${escapeHtml(ch.name)}</a>`
     ).join('') + `<a class="nav-submenu-all" href="rabbins.html">Tous les rabbins →</a>`;
 
     document.addEventListener('click', e => {

@@ -89,6 +89,18 @@ def sitemap_paths(text: str) -> set[str]:
     return out
 
 
+def listed_paths(site: Path) -> set[str] | None:
+    """Paths listed by the built site: sitemap.xml and, being an index, the
+    sitemaps it names. None when there is no sitemap at all."""
+    root = site / "sitemap.xml"
+    if not root.is_file():
+        return None
+    listed = sitemap_paths(root.read_text(encoding="utf-8"))
+    for child in [p for p in listed if p.startswith("sitemaps/") and (site / p).is_file()]:
+        listed |= sitemap_paths((site / child).read_text(encoding="utf-8"))
+    return listed
+
+
 def is_legacy_orphan(path: str, sitemap: set[str]) -> bool:
     """A missing file that may be kept verbatim from git: an HTML page that the
     rebuilt sitemap does not list. Never data files (feeds, JSON, ...)."""
@@ -111,7 +123,7 @@ def tolerate(path: str, site: bytes, ref: bytes, build_dates: set[str]) -> str |
         if mask_generated_at(s) == mask_generated_at(r):
             return "generated_at"
         return None
-    if path == "sitemap.xml":
+    if path == "sitemap.xml" or path.startswith("sitemaps/"):
         sl, rl = s.split("\n"), r.split("\n")
         if len(sl) != len(rl):
             return None
@@ -255,8 +267,7 @@ def main(argv: list[str] | None = None) -> int:
 
     legacy: list[str] = []
     if args.keep_legacy_orphans and cats["missing"]:
-        smap = site / "sitemap.xml"
-        listed = sitemap_paths(smap.read_text(encoding="utf-8")) if smap.is_file() else None
+        listed = listed_paths(site)
         if listed is None:
             print("::warning::no rebuilt sitemap.xml - legacy orphans NOT kept")
         else:

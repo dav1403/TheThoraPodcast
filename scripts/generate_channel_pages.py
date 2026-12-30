@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 generate_channel_pages.py
-Generates a static <slug>.html per enabled channel and updates sitemap.xml.
+Generates a static <slug>.html per enabled channel and updates the sitemaps.
 No external dependencies — stdlib only.
 """
 import json
@@ -85,7 +85,8 @@ def write_redirect_stub(from_slug: str, to_slug: str) -> None:
     )
 
 
-def render_nav_submenu(href_prefix: str = "", show_counts: bool = True) -> str:
+def render_nav_submenu(href_prefix: str = "", show_counts: bool = True,
+                       items: list[dict] | None = None) -> str:
     """Render the Rabbins dropdown links from NAV_ITEMS, showing '(N)' episode counts.
     href_prefix is "" for top-level pages and "../" for episode subpages.
 
@@ -96,7 +97,7 @@ def render_nav_submenu(href_prefix: str = "", show_counts: bool = True) -> str:
     repo's growth and of the Pages artefact churn. Channel, speaker and root
     pages keep the counts (they change with their rav anyway)."""
     parts = []
-    for it in NAV_ITEMS:
+    for it in (NAV_ITEMS if items is None else items):
         count_tag = " ({})".format(it["count"]) if (show_counts and it["count"]) else ""
         parts.append(
             '      <a href="{}{}.html">{}{}</a>'.format(
@@ -2427,8 +2428,55 @@ def build_search_index(all_data: list[tuple]) -> None:
     print(f"  search-index.json  ({len(index)} episodes across {len(all_data)} channels)")
 
 
+SITEMAP_DIR = "sitemaps"
+
+# Static pages of the site: (path, changefreq, priority, lastmod kind).
+# "content" pages list classes, so they change when a class is published;
+# "daily" pages (study of the day, weekly reading) change with the date; None =
+# no date we can vouch for, so no <lastmod> at all.
+SITEMAP_STATIC_PAGES = (
+    ("", "daily", "1.0", "content"),
+    ("rabbins.html", "weekly", "0.8", "content"),
+    ("paracha.html", "weekly", "0.7", "daily"),
+    ("themes.html", "weekly", "0.7", "content"),
+    ("derniers-cours.html", "daily", "0.8", "content"),
+    ("daf-hayomi.html", "daily", "0.8", "daily"),
+    ("hitat.html", "daily", "0.8", "daily"),
+    ("hayom-yom.html", "daily", "0.8", "daily"),
+    ("bein-hametsarim.html", "monthly", "0.8", None),
+    ("hiloula.html", "weekly", "0.7", "daily"),
+    ("politique-confidentialite.html", "yearly", "0.3", None),
+)
+
+
+def _sitemap_url(path: str, lastmod: str | None, changefreq: str, priority: str) -> str:
+    return (
+        "  <url>\n"
+        f"    <loc>{BASE_URL}/{path}</loc>\n"
+        + (f"    <lastmod>{lastmod}</lastmod>\n" if lastmod else "")
+        + f"    <changefreq>{changefreq}</changefreq>\n"
+        f"    <priority>{priority}</priority>\n"
+        "  </url>\n"
+    )
+
+
+def _write_urlset(path: Path, body: str) -> str | None:
+    """Write one <urlset> file; return the newest <lastmod> it carries."""
+    path.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{body}</urlset>\n",
+        encoding="utf-8", newline="\n",
+    )
+    return max(re.findall(r"<lastmod>([^<]+)</lastmod>", body), default=None)
+
+
 def update_sitemap(slug_entries: list[tuple]):
-    """Rewrite sitemap.xml from (slug, entries) pairs — channels AND guests.
+    """Rewrite the sitemaps from (slug, entries) pairs — channels AND guests.
+
+    sitemap.xml keeps its address and is an INDEX of sitemaps/pages.xml (static
+    and weekly-reading pages) plus one sitemaps/<rav>.xml per rav (his page and
+    his classes).
 
     main() passes `generated + speaker_generated`: a guest show page and its
     episode pages are indistinguishable from a channel's here (same URL shape via
@@ -2436,16 +2484,6 @@ def update_sitemap(slug_entries: list[tuple]):
     branch on the kind of rav is needed.
     """
     today = datetime.utcnow().strftime("%Y-%m-%d")
-    slugs = [s for s, _ in slug_entries]
-    channel_entries = "\n".join(
-        f"  <url>\n"
-        f"    <loc>{BASE_URL}/{url_slug(slug)}.html</loc>\n"
-        f"    <lastmod>{today}</lastmod>\n"
-        f"    <changefreq>daily</changefreq>\n"
-        f"    <priority>0.9</priority>\n"
-        f"  </url>"
-        for slug in slugs
-    )
     # Episodes backed by a transcript now carry real indexable text (chantier B),
     # so they get a higher crawl priority than audio-only stubs.
     # fetch_transcripts.py writes an EMPTY .txt when YouTube has no captions,
@@ -2457,94 +2495,84 @@ def update_sitemap(slug_entries: list[tuple]):
         {f.stem for f in tdir.glob("*.txt") if f.stat().st_size >= MIN_TRANSCRIPT_BYTES}
         if tdir.is_dir() else set()
     )
-    episode_entries = "\n".join(
-        f"  <url>\n"
-        f"    <loc>{BASE_URL}/{ep_path(slug, ep)}</loc>\n"
-        f"    <lastmod>{ep['published'][:10]}</lastmod>\n"
-        f"    <changefreq>monthly</changefreq>\n"
-        f"    <priority>{'0.7' if ep.get('video_id') in with_text else '0.5'}</priority>\n"
-        f"  </url>"
-        for slug, entries in slug_entries
-        for ep in entries
-        if ep.get("title") and ep.get("published")
+    newest_class = max(
+        (ep["published"][:10] for _, entries in slug_entries for ep in entries
+         if ep.get("title") and ep.get("published")),
+        default=None,
     )
-    sitemap = (
+    lastmods = {"content": newest_class, "daily": today, None: None}
+
+    out_dir = Path(SITEMAP_DIR)
+    out_dir.mkdir(exist_ok=True)
+    for stale in out_dir.glob("*.xml"):
+        stale.unlink()
+
+    static = "".join(
+        _sitemap_url(path, lastmods[kind], changefreq, priority)
+        for path, changefreq, priority, kind in SITEMAP_STATIC_PAGES
+    )
+    index = [("pages", _write_urlset(out_dir / "pages.xml",
+                                     static + weekly_paracha_sitemap(today)))]
+
+    for slug, entries in slug_entries:
+        classes = [ep for ep in entries if ep.get("title") and ep.get("published")]
+        newest = max((ep["published"][:10] for ep in classes), default=None)
+        body = _sitemap_url(f"{url_slug(slug)}.html", newest, "daily", "0.9") + "".join(
+            _sitemap_url(ep_path(slug, ep), ep["published"][:10], "monthly",
+                         "0.7" if ep.get("video_id") in with_text else "0.5")
+            for ep in classes
+        )
+        index.append((url_slug(slug), _write_urlset(out_dir / f"{url_slug(slug)}.xml", body)))
+
+    Path("sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        '  <url>\n'
-        f'    <loc>{BASE_URL}/</loc>\n'
-        f'    <lastmod>{today}</lastmod>\n'
-        '    <changefreq>daily</changefreq>\n'
-        '    <priority>1.0</priority>\n'
-        '  </url>\n'
-        '  <url>\n'
-        f'    <loc>{BASE_URL}/rabbins.html</loc>\n'
-        f'    <lastmod>{today}</lastmod>\n'
-        '    <changefreq>weekly</changefreq>\n'
-        '    <priority>0.8</priority>\n'
-        '  </url>\n'
-        '  <url>\n'
-        f'    <loc>{BASE_URL}/paracha.html</loc>\n'
-        f'    <lastmod>{today}</lastmod>\n'
-        '    <changefreq>weekly</changefreq>\n'
-        '    <priority>0.7</priority>\n'
-        '  </url>\n'
-        '  <url>\n'
-        f'    <loc>{BASE_URL}/themes.html</loc>\n'
-        f'    <lastmod>{today}</lastmod>\n'
-        '    <changefreq>weekly</changefreq>\n'
-        '    <priority>0.7</priority>\n'
-        '  </url>\n'
-        '  <url>\n'
-        f'    <loc>{BASE_URL}/derniers-cours.html</loc>\n'
-        f'    <lastmod>{today}</lastmod>\n'
-        '    <changefreq>daily</changefreq>\n'
-        '    <priority>0.8</priority>\n'
-        '  </url>\n'
-        '  <url>\n'
-        f'    <loc>{BASE_URL}/daf-hayomi.html</loc>\n'
-        f'    <lastmod>{today}</lastmod>\n'
-        '    <changefreq>daily</changefreq>\n'
-        '    <priority>0.8</priority>\n'
-        '  </url>\n'
-        '  <url>\n'
-        f'    <loc>{BASE_URL}/hitat.html</loc>\n'
-        f'    <lastmod>{today}</lastmod>\n'
-        '    <changefreq>daily</changefreq>\n'
-        '    <priority>0.8</priority>\n'
-        '  </url>\n'
-        '  <url>\n'
-        f'    <loc>{BASE_URL}/hayom-yom.html</loc>\n'
-        f'    <lastmod>{today}</lastmod>\n'
-        '    <changefreq>daily</changefreq>\n'
-        '    <priority>0.8</priority>\n'
-        '  </url>\n'
-        '  <url>\n'
-        f'    <loc>{BASE_URL}/bein-hametsarim.html</loc>\n'
-        f'    <lastmod>{today}</lastmod>\n'
-        '    <changefreq>monthly</changefreq>\n'
-        '    <priority>0.8</priority>\n'
-        '  </url>\n'
-        '  <url>\n'
-        f'    <loc>{BASE_URL}/hiloula.html</loc>\n'
-        f'    <lastmod>{today}</lastmod>\n'
-        '    <changefreq>weekly</changefreq>\n'
-        '    <priority>0.7</priority>\n'
-        '  </url>\n'
-        '  <url>\n'
-        f'    <loc>{BASE_URL}/politique-confidentialite.html</loc>\n'
-        f'    <lastmod>{today}</lastmod>\n'
-        '    <changefreq>yearly</changefreq>\n'
-        '    <priority>0.3</priority>\n'
-        '  </url>\n'
-        f'{weekly_paracha_sitemap(today)}'
-        f'{channel_entries}\n'
-        f'{episode_entries}\n'
-        '</urlset>\n'
+        '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        + "".join(
+            "  <sitemap>\n"
+            f"    <loc>{BASE_URL}/{SITEMAP_DIR}/{name}.xml</loc>\n"
+            + (f"    <lastmod>{lastmod}</lastmod>\n" if lastmod else "")
+            + "  </sitemap>\n"
+            for name, lastmod in index
+        )
+        + "</sitemapindex>\n",
+        encoding="utf-8", newline="\n",
     )
     total_eps = sum(len(e) for _, e in slug_entries)
-    Path("sitemap.xml").write_text(sitemap, encoding="utf-8")
-    print(f"  sitemap.xml -> {len(slugs)} show pages (channels + guests) + {total_eps} episode pages added")
+    print(f"  sitemap.xml -> index of {len(index)} sitemaps: {len(slug_entries)} show pages "
+          f"(channels + guests) + {total_eps} episode pages added")
+
+
+# Hand-written pages whose Rabbins dropdown is filled by their own script. The
+# links are also written into the HTML at build time, so that every rav page is
+# reachable without running JavaScript; the script then rewrites the same menu.
+# Value: what that page's script puts in the menu, as
+# (class counts, guest speakers, "all rabbanim" link).
+STATIC_NAV_PAGES = {
+    "index.html": (False, True, False),
+    "rabbins.html": (True, True, True),
+    "themes.html": (False, False, True),
+}
+_STATIC_NAV_RE = re.compile(
+    r'(<div class="nav-submenu" id="nav-rabbis-submenu">).*?(</div>)', re.DOTALL)
+
+
+def fill_static_nav_menus(guest_slugs: set[str]) -> None:
+    """Write the rav links into the dropdown of STATIC_NAV_PAGES (idempotent)."""
+    for name, (show_counts, guests, all_link) in STATIC_NAV_PAGES.items():
+        path = Path(name)
+        if not path.is_file():
+            continue
+        links = render_nav_submenu(
+            show_counts=show_counts,
+            items=[it for it in NAV_ITEMS if guests or it["slug"] not in guest_slugs])
+        if all_link:
+            links += '\n      <a class="nav-submenu-all" href="rabbins.html">Tous les rabbins →</a>'
+        html, found = _STATIC_NAV_RE.subn(
+            lambda m: f"{m[1]}\n{links}{m[2]}", path.read_bytes().decode("utf-8"), count=1)
+        if not found:
+            print(f"::warning::{name}: Rabbins dropdown not found, no static rav links")
+            continue
+        path.write_bytes(html.encode("utf-8"))
 
 
 def speaker_matches(title: str, patterns: list[str]) -> bool:
@@ -2678,6 +2706,7 @@ def main():
         for sp in speakers
     )
     NAV_ITEMS.sort(key=lambda it: it["name"].lower())
+    fill_static_nav_menus({sp["slug"] for sp in speakers})
 
     # Channel pages
     generated = []

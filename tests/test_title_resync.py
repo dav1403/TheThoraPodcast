@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from conftest import read_sitemaps
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -396,7 +397,7 @@ def test_alias_becomes_a_redirect_stub_to_the_new_page(gen, fixture_workdir):
     assert f'location.replace("{target}")' in text
     assert 'name="robots" content="noindex, follow"' in text
     # The stub is not a page of the site: out of the sitemap, the new page in it.
-    sitemap = (fixture_workdir / "sitemap.xml").read_text(encoding="utf-8")
+    sitemap = read_sitemaps(fixture_workdir)
     assert old_name not in sitemap
     assert new_name in sitemap
 

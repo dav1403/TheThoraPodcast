@@ -211,7 +211,7 @@ jobs:
           python scripts/generate_channel_pages.py | tail -3
           python scripts/build_transcript_index.py --min-interval-hours 0
           git config user.name "Podcast Bot"; git config user.email "action@github.com"
-          git add --sparse -f -- feeds processed.json backfill_state.json artwork search-fts sitemap.xml home.json latest.json search-index.json mobile/*.json
+          git add --sparse -f -- feeds processed.json backfill_state.json artwork search-fts sitemap.xml sitemaps home.json latest.json search-index.json mobile/*.json
           python3 -c "import json;[print(r['slug']) for f in ('channels.json','speakers.json') for r in json.load(open(f, encoding='utf-8-sig'))]" \
             | while IFS= read -r s; do
                 for x in "$s" "$(echo "$s" | tr 'A-Z' 'a-z')"; do

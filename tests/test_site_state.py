@@ -84,7 +84,7 @@ def test_sparse_patterns_exclude_state_and_outputs():
     assert pats[0] == "/*"
     for p in ("!/feeds/", "!/artwork/", "!/search-fts/", "!/processed.json",
               "!/backfill_state.json", "!/sitemap.xml", "!/home.json", "!/latest.json",
-              "!/search-index.json", "!/mobile/*.json", "/mobile/package.json",
+              "!/search-index.json", "!/sitemaps/", "!/mobile/*.json", "/mobile/package.json",
               "!/rav-itshak-cohen.html", "!/rav-itshak-cohen/",
               "!/Nahal-Haim.html", "!/nahal-haim.html", "!/Nahal-Haim/", "!/nahal-haim/",
               "!/avi-assouline.html", "!/avi-assouline/"):

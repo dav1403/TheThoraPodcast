@@ -82,3 +82,8 @@ def all_data(channels, entries_un, entries_deux):
 @pytest.fixture
 def entries_cache(all_data):
     return {ch["slug"]: entries for ch, entries in all_data}
+
+
+def read_sitemaps(root: Path) -> str:
+    """Every <url> block of the site: sitemap.xml is an index of sitemaps/*.xml."""
+    return "".join(p.read_text(encoding="utf-8") for p in sorted((root / "sitemaps").glob("*.xml")))
