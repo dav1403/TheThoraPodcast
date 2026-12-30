@@ -102,7 +102,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from date_titles import is_date_title
-from generate_channel_pages import ep_filename
+from page_names import assign_pages, claim_page, ep_filename
 
 CHANNELS_FILE = Path("channels.json")
 FEEDS_DIR = Path("feeds")
@@ -190,9 +190,11 @@ def plan_resync(entries: list[dict], yt_by_id: dict[str, dict]) -> list[tuple[di
     return plan
 
 
-def apply_rename(entry: dict, new_title: str, new_description: str, ch_slug: str) -> str | None:
+def apply_rename(entry: dict, new_title: str, new_description: str, ch_slug: str,
+                 entries: Iterable[dict] = ()) -> str | None:
     """Rename one entry in place. Returns the previous page file name when the
-    page moves (it is then recorded in `page_aliases`), else None."""
+    page moves (it is then recorded in `page_aliases`), else None. `entries` =
+    the whole channel: the new address must not be one of theirs."""
     old_name = ep_filename(entry, ch_slug) if entry.get("published") else None
     entry["title"] = new_title
     if new_description.strip():
@@ -200,6 +202,7 @@ def apply_rename(entry: dict, new_title: str, new_description: str, ch_slug: str
     entry.pop("tags", None)  # derived from the old title: re-tagged next step
     if not old_name:
         return None
+    claim_page(entry, entries, ch_slug)
     new_name = ep_filename(entry, ch_slug)
     aliases = [a for a in (entry.get("page_aliases") or []) if a != new_name]
     moved = old_name != new_name
@@ -215,9 +218,10 @@ def apply_rename(entry: dict, new_title: str, new_description: str, ch_slug: str
 def resync_entries(entries: list[dict], ch_slug: str, yt_by_id: dict[str, dict]) -> list[dict]:
     """Apply every rename of one channel; returns a log record per renamed entry."""
     changes = []
+    assign_pages(ch_slug, entries)
     for entry, new_title, new_desc in plan_resync(entries, yt_by_id):
         old_title = entry.get("title", "")
-        old_page = apply_rename(entry, new_title, new_desc, ch_slug)
+        old_page = apply_rename(entry, new_title, new_desc, ch_slug, entries)
         changes.append({"video_id": entry["video_id"], "old_title": old_title,
                         "new_title": new_title, "old_page": old_page})
     return changes

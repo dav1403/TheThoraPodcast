@@ -6,6 +6,7 @@ that were never generated / got deleted.
 """
 import json
 import random
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -92,3 +93,10 @@ def test_search_index_url_sample_exists(search_index):
     sample = rng.sample(search_index, min(50, len(search_index)))
     missing = [e["u"] for e in sample if not (ROOT / e["u"]).exists()]
     assert not missing, f"search-index URLs point to missing pages: {missing[:5]}"
+
+
+def test_every_class_has_its_own_page(search_index):
+    # 443 classes shared the address of another one until 30/12/2026.
+    seen = Counter(e["u"] for e in search_index)
+    shared = [u for u, n in seen.items() if n > 1]
+    assert not shared, f"{len(shared)} addresses shared by several classes: {shared[:5]}"

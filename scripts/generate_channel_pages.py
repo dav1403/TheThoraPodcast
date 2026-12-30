@@ -16,6 +16,7 @@ from build_mobile_index import build_mobile_index
 from date_titles import is_date_title
 from feeds_util import plain_text, strip_markdown
 from lang_detect import episode_lang
+from page_names import assign_pages, ep_filename, ep_path, slugify  # noqa: F401 (re-exported)
 from weekly_paracha_pages import sitemap_entries as weekly_paracha_sitemap
 
 BASE_URL       = "https://thetorahpodcast.net"
@@ -182,29 +183,6 @@ def render_breadcrumb_jsonld(levels: list[dict]) -> str:
     }, ensure_ascii=False, indent=2).replace("<", "\\u003c")
 
 
-def slugify(title: str, max_len: int = 70) -> str:
-    nfd = unicodedata.normalize("NFD", title)
-    result = "".join(c for c in nfd if unicodedata.category(c) != "Mn")
-    result = result.lower()
-    result = re.sub(r"[^a-z0-9א-תװ-״]+", "-", result)
-    result = result.strip("-")
-    result = re.sub(r"-+", "-", result)
-    return result[:max_len].rstrip("-")
-
-
-def ep_filename(ep: dict, ch_slug: str = "") -> str:
-    slug = slugify(ep.get("title", "")) or ep.get("video_id", "episode")
-    if ch_slug:
-        prefix = ch_slug + "-"
-        if slug.startswith(prefix):
-            slug = slug[len(prefix):] or ep.get("video_id", "episode")
-    return f"{slug}-{ep['published'][:10]}.html"
-
-
-def ep_path(ch_slug: str, ep: dict) -> str:
-    return f"{ch_slug}/{ep_filename(ep, ch_slug)}"
-
-
 def write_episode_alias_stubs(ch_dir: Path, ch_slug: str, entries: list[dict]) -> int:
     """Redirect stubs at the OLD file names of renamed episodes.
 
@@ -215,8 +193,7 @@ def write_episode_alias_stubs(ch_dir: Path, ch_slug: str, entries: list[dict]) -
     redirect point at the current page, so old links, bookmarks and indexed URLs
     keep working (the target self-canonicalises under the original-case
     directory, like ep_path). An alias never replaces a page of the channel
-    that is generated under the same name - identical date titles already
-    collide on one name (e.g. four "24-04-017" the same day).
+    that is generated under the same name.
     Returns the number of stubs written."""
     live = [ep for ep in entries if ep.get("title") and ep.get("published")]
     real_names = {ep_filename(ep, ch_slug) for ep in live}
@@ -2575,6 +2552,39 @@ def speaker_matches(title: str, patterns: list[str]) -> bool:
     return any(p.lower() in t for p in patterns)
 
 
+def speaker_episodes(speaker: dict, entries_cache: dict) -> list[dict]:
+    """The classes of a guest speaker, newest first: the host entries themselves."""
+    episodes = [
+        ep for ch_slug in speaker.get("from_channels", [])
+        for ep in entries_cache.get(ch_slug, [])
+        if speaker_matches(ep.get("title", ""), speaker["title_patterns"])
+    ]
+    episodes.sort(key=lambda x: x.get("published", ""), reverse=True)
+    return episodes
+
+
+def settle_page_names(all_data: list[tuple], speakers: list[dict], entries_cache: dict) -> int:
+    """One page per class (scripts/page_names.py), before anything is rendered.
+
+    The names handed out are saved in the channel feeds: the browser needs them
+    to link to the right page, and the pipeline pushes the feeds to the state,
+    which is what keeps the addresses stable from one run to the next. A feed
+    with nothing to settle is not rewritten."""
+    before = {ch["slug"]: [ep.get("page_files") for ep in entries] for ch, entries in all_data}
+    for ch, entries in all_data:
+        assign_pages(ch["slug"], entries)
+    for speaker in speakers:
+        assign_pages(speaker["slug"], speaker_episodes(speaker, entries_cache))
+    total = 0
+    for ch, entries in all_data:
+        changed = sum(old != ep.get("page_files") for old, ep in zip(before[ch["slug"]], entries))
+        if changed:
+            (FEEDS_DIR / f"{ch['slug']}.entries.json").write_text(
+                json.dumps(entries, indent=2, ensure_ascii=False), encoding="utf-8")
+            total += changed
+    return total
+
+
 def write_speaker_feed(slug: str, episodes: list[dict]) -> None:
     """Write feeds/<speaker>.entries.json, same format as a channel's own feed.
 
@@ -2644,6 +2654,9 @@ def main():
     # Pre-compute per-speaker episode counts (same filter as the speaker pages below)
     # so the shared nav dropdown can show counts without recomputing per page.
     entries_cache = {ch["slug"]: entries for ch, entries in all_data}
+    settled = settle_page_names(all_data, speakers, entries_cache)
+    if settled:
+        print(f"  {settled} classes sharing an address now have a page of their own")
     speaker_counts = {}
     for speaker in speakers:
         n = 0
@@ -2705,14 +2718,7 @@ def main():
     # list was found missing from the update_sitemap() call at the end of main).
     speaker_generated = []
     for speaker in speakers:
-        sp_episodes = []
-        for ch_slug in speaker.get("from_channels", []):
-            if ch_slug in entries_cache:
-                sp_episodes += [
-                    ep for ep in entries_cache[ch_slug]
-                    if speaker_matches(ep.get("title", ""), speaker["title_patterns"])
-                ]
-        sp_episodes.sort(key=lambda x: x.get("published", ""), reverse=True)
+        sp_episodes = speaker_episodes(speaker, entries_cache)
         slug  = speaker["slug"]
         pslug = url_slug(slug)
         # Derived feed, same shape/name as a channel's, so anything that reads a

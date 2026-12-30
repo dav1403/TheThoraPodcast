@@ -19,6 +19,8 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 import requests
 
+from page_names import assign_pages, claim_page, plain_filename
+
 FEEDS_DIR     = Path("feeds")
 ARTWORK_DIR   = Path("artwork")
 ITUNES_NS     = "http://www.itunes.com/dtds/podcast-1.0.dtd"
@@ -47,6 +49,23 @@ def merge_entries(new_entries: list[dict], existing: dict[str, dict]) -> dict[st
         else:
             merged[vid] = ep
     return merged
+
+
+def name_pages(slug: str, merged: dict[str, dict], existing: dict[str, dict]) -> None:
+    """Page address of the new classes and of the ones the feed renamed: never
+    an address another class already uses (scripts/page_names.py)."""
+    assign_pages(slug, list(existing.values()))
+    known = []
+    moved = []
+    for vid, ep in merged.items():
+        old = existing.get(vid)
+        if old and old.get("page_files"):
+            ep["page_files"] = old["page_files"]
+        same = old and plain_filename(old, slug) == plain_filename(ep, slug)
+        (known if same else moved).append(ep)
+    for ep in sorted(moved, key=lambda e: e["published"]):
+        claim_page(ep, known, slug)
+        known.append(ep)
 
 
 def strip_html(s: str) -> str:
@@ -242,6 +261,7 @@ def main():
 
         merged = merge_entries(new_entries, existing)
 
+        name_pages(slug, merged, existing)
         result = sorted(merged.values(), key=lambda x: x["published"], reverse=True)
         entries_file.write_text(
             json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"

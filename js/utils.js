@@ -61,7 +61,10 @@ function slugify(title, maxLen = 70) {
     .slice(0, maxLen).replace(/-+$/, '');
 }
 
+// Mirrors scripts/page_names.py::ep_path(). `page_files` is only present on a
+// class whose title and day are shared with another one.
 function epUrl(ep, chSlug) {
+  if (ep.page_files && ep.page_files[chSlug]) return chSlug + '/' + ep.page_files[chSlug];
   var s = slugify(ep.title || '');
   var prefix = chSlug + '-';
   if (s.startsWith(prefix)) s = s.slice(prefix.length) || (ep.video_id || 'episode');

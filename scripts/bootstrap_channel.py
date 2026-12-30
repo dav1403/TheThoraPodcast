@@ -54,6 +54,7 @@ from process_podcasts import (
     API_KEY,
     GITHUB_REPO,
 )
+from page_names import claim_page
 
 
 def get_videos_for_channel(channel_id: str, max_results: int = 20) -> list[dict]:
@@ -125,7 +126,7 @@ def main():
                 continue
 
         pub_dt = datetime.fromisoformat(video["published"].replace("Z", "+00:00"))
-        entries.append({
+        entry = {
             "video_id":      video["id"],
             "title":         video["title"],
             "description":   video.get("description", ""),
@@ -134,7 +135,9 @@ def main():
             "file_size":     file_size,
             "duration_secs": int(video.get("duration") or yt_duration or 0),
             "thumbnail":     video.get("thumbnail", ""),
-        })
+        }
+        claim_page(entry, entries, args.slug)
+        entries.append(entry)
 
         processed.setdefault(args.slug, []).append(video["id"])
         save_processed(processed)

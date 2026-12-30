@@ -18,7 +18,6 @@ import json
 sys.stdout.reconfigure(encoding="utf-8")
 import argparse
 import re
-import unicodedata
 import time
 import subprocess
 import html
@@ -32,27 +31,14 @@ from feedgen.ext.base import BaseExtension
 from lxml import etree
 from feeds_util import (PODCAST_NS, itunes_image_url, plain_text, podcast_guid,
                         write_feed_if_changed)
+from page_names import assign_pages, claim_page, ep_path
 import channel_errors
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-def slugify(title: str, max_len: int = 70) -> str:
-    nfd = unicodedata.normalize("NFD", title)
-    result = "".join(c for c in nfd if unicodedata.category(c) != "Mn")
-    result = result.lower()
-    result = re.sub(r"[^a-z0-9א-תװ-״]+", "-", result)
-    result = result.strip("-")
-    result = re.sub(r"-+", "-", result)
-    return result[:max_len].rstrip("-")
-
 def ep_page_url(ch_slug: str, entry: dict) -> str:
-    slug = slugify(entry.get("title", "")) or entry.get("video_id", "episode")
-    prefix = ch_slug + "-"
-    if slug.startswith(prefix):
-        slug = slug[len(prefix):] or entry.get("video_id", "episode")
-    fname = f"{slug}-{entry['published'][:10]}.html"
-    return f"https://thetorahpodcast.net/{ch_slug}/{fname}"
+    return f"https://thetorahpodcast.net/{ep_path(ch_slug, entry)}"
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -859,7 +845,9 @@ def load_feed_entries(feed_path: Path) -> list[dict]:
     """Load existing feed entries from a JSON sidecar file."""
     sidecar = feed_path.with_suffix(".entries.json")
     if sidecar.exists():
-        return json.loads(sidecar.read_text(encoding="utf-8"))
+        entries = json.loads(sidecar.read_text(encoding="utf-8"))
+        assign_pages(feed_path.stem, entries)
+        return entries
     return []
 
 
@@ -1083,6 +1071,7 @@ def process_channel(channel_cfg: dict, processed: dict, budget: int = 5) -> int:
             "duration_secs": yt_duration or int(video.get("duration") or 0),
             "thumbnail":     video.get("thumbnail", ""),
         }
+        claim_page(entry, entries, slug)
         entries.append(entry)
 
         processed.setdefault(slug, []).append(video["id"])

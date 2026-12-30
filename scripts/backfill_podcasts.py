@@ -12,6 +12,7 @@ from process_podcasts import (
     discover_channel_tab_ids, fetch_video_metadata, fetch_video_status,
 )
 import backfill_rules as rules
+from page_names import claim_page
 
 BACKFILL_STATE_FILE = Path("backfill_state.json")
 RESCAN_DAYS = rules.RESCAN_DAYS  # re-scan channel for new videos after this many days
@@ -172,13 +173,15 @@ def backfill_channel(channel_cfg, processed, state):
             save_backfill_state(state)
             return 1
     pub_dt = datetime.fromisoformat(video["published"].replace("Z", "+00:00"))
-    entries.append({
+    entry = {
         "video_id": video["id"], "title": video["title"],
         "description": video.get("description", ""),
         "published": pub_dt.isoformat(), "audio_url": audio_url,
         "file_size": file_size, "duration_secs": int(video.get("duration") or yt_duration or 0),
         "thumbnail": video.get("thumbnail", ""),
-    })
+    }
+    claim_page(entry, entries, slug)
+    entries.append(entry)
     processed.setdefault(slug, []).append(video["id"])
     save_processed(processed)
     rules.record_download_success(ch_state, video_id)
