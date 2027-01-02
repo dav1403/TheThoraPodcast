@@ -14,7 +14,10 @@ Mechanism
     (an episode only lands in entries.json once its audio is on R2).
   - "Pending work" = historical backlog still to fetch, from backfill_state.json:
     queued items (`todo`) plus, per channel, yt_video_count - episodes in feed
-    (scripts/backlog.py — the same figure is shown on the private dashboard).
+    (scripts/backlog.py — the same figure is shown on the private dashboard),
+    PLUS the new videos whose download failed in this very run
+    (scripts/new_failures.py): without them a total breakdown was invisible
+    once the historical backlog was empty.
     When nothing is pending, a zero run means "nothing to do", not a failure:
     the streak goes back to 0, otherwise a streak past the threshold would keep
     alerting on "0 episode pending" until the next ingestion (issue #77).
@@ -33,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import new_failures  # noqa: E402
 from backlog import pending_backlog  # noqa: E402  (shared with the dashboard)
 
 FEEDS_DIR = Path("feeds")
@@ -68,17 +72,34 @@ def count_added() -> int:
 
 
 def count_pending() -> int:
-    """Episodes known to be missing from the feeds (historical backlog)."""
+    """Episodes known to be missing from the feeds: historical backlog + new
+    videos that failed to download in this run."""
     state = load_json(Path("backfill_state.json"), {})
     if not isinstance(state, dict):
-        return 0
+        state = {}
     counts = {}
     for slug, ch in state.items():
         # entries.json is only needed for the yt_video_count term
         if isinstance(ch, dict) and isinstance(ch.get("yt_video_count"), int):
             entries = load_json(FEEDS_DIR / f"{slug}.entries.json", [])
             counts[slug] = len(entries) if isinstance(entries, list) else 0
-    return pending_backlog(state, counts)["total"]
+    return pending_backlog(state, counts)["total"] + len(failed_new_videos(state))
+
+
+def failed_new_videos(state: dict) -> set[str]:
+    """New videos that failed in this run, minus those the backfill step got
+    afterwards and those already counted in its queue."""
+    failed = new_failures.recent(new_failures.load())
+    if not failed:
+        return failed
+    for ch in state.values():
+        if isinstance(ch, dict):
+            failed -= set(ch.get("todo") or [])
+    for f in FEEDS_DIR.glob("*.entries.json"):
+        entries = load_json(f, [])
+        if isinstance(entries, list):
+            failed -= {e.get("video_id") for e in entries if isinstance(e, dict)}
+    return failed
 
 
 def main() -> None:

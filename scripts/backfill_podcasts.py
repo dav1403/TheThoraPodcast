@@ -14,6 +14,7 @@ from process_podcasts import (
 import backfill_rules as rules
 
 BACKFILL_STATE_FILE = Path("backfill_state.json")
+ADDED_THIS_RUN: list[str] = []  # ids really written to a feed (a slot = one attempt)
 RESCAN_DAYS = rules.RESCAN_DAYS  # re-scan channel for new videos after this many days
 
 def load_backfill_state():
@@ -186,6 +187,7 @@ def backfill_channel(channel_cfg, processed, state):
     rules.record_download_success(ch_state, video_id)
     save_backfill_state(state)
     save_feed_entries(feed_path, entries)
+    ADDED_THIS_RUN.append(video_id)
     build_rss_feed(channel_cfg, channel_info, entries, feed_path)
     print("  [" + slug + "] Done.")
     return 0 if existing_url else 1
@@ -240,7 +242,8 @@ def main():
                 print("  ERROR on " + slug + ": " + str(e))
         if not progress_this_pass:
             break
-    print("" + chr(10) + "=== Backfill complete: " + str(slots_used) + " episode(s) added ===")
+    print("" + chr(10) + "=== Backfill complete: " + str(len(ADDED_THIS_RUN)) + " episode(s) added, "
+          + str(slots_used) + " slot(s) used ===")
 
 if __name__ == "__main__":
     main()

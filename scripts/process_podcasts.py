@@ -33,6 +33,7 @@ from lxml import etree
 from feeds_util import (PODCAST_NS, itunes_image_url, plain_text, podcast_guid,
                         write_feed_if_changed)
 import channel_errors
+import new_failures
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -1069,6 +1070,7 @@ def process_channel(channel_cfg: dict, processed: dict, budget: int = 5) -> int:
                     print("  AUTH ERROR — skipping remaining downloads this run, budget preserved for backfill")
                     break
                 print(f"  ERROR downloading/uploading: {e}")
+                new_failures.record(video["id"], video["published"])  # seen by ci_ingest_watchdog.py
                 slots_used += 1  # consume the slot — download was attempted, don't re-attempt this run
                 continue
 
@@ -1144,6 +1146,7 @@ def main():
     budget_remaining = args.budget
     errors = []
     channel_errors.reset()
+    new_failures.reset()
     for ch in channels:
         if budget_remaining <= 0:
             print(f"\nBudget exhausted — skipping remaining channels.")
