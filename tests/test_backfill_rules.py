@@ -57,3 +57,19 @@ def test_history_complete():
     assert not r.history_complete(scanned(1, failed=["x"]), 0)
     assert not r.history_complete({"todo": ["a"], "last_scan": "x"}, 0)
     assert not r.history_complete({"todo": []}, 0)
+
+
+def test_deferred_live_leaves_the_queue_until_the_daily_rescan():
+    """Issue #77 (02/01/2027): a scheduled live that never started."""
+    from backlog import channel_pending
+    st = scanned(0, todo=["live", "b"], yt_video_count=10)
+    r.record_deferred(st, "live")
+    r.record_deferred(st, "live")
+    assert st["todo"] == ["b"] and st["deferred"] == ["live"]
+    st["todo"] = []
+    assert r.is_done(st, 9, NOW)               # no second pass in the same run
+    assert channel_pending(st, 9) == 0         # not a backlog: no watchdog streak
+    assert channel_pending(st, 7) == 2         # real gaps still counted
+    assert not r.history_complete(st, 10)      # not reported as fully imported
+    st["last_scan"] = (NOW - timedelta(days=1)).isoformat()
+    assert r.scan_due(st, 10, NOW)             # retried daily, never burned

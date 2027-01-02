@@ -8,6 +8,8 @@ Per-channel state (backfill_state.json[slug]):
   fail_counts     {id: n} download failures of ids still queued
   failed          ids that failed MAX_DOWNLOAD_ATTEMPTS times (dropped from
                   the queue; a re-scan puts them back)
+  deferred        ids that are live/upcoming, so not downloadable yet: out of
+                  the queue until the next daily re-scan puts them back
 """
 from __future__ import annotations
 
@@ -46,7 +48,8 @@ def scan_due(ch_state: dict, n_done: int, now: datetime) -> bool:
         return True
     yt_count = ch_state.get("yt_video_count")
     gap = isinstance(yt_count, int) and yt_count > n_done
-    return (gap or bool(ch_state.get("failed"))) and days >= GAP_RESCAN_DAYS
+    retry = gap or bool(ch_state.get("failed")) or bool(ch_state.get("deferred"))
+    return retry and days >= GAP_RESCAN_DAYS
 
 
 def is_done(ch_state: dict, n_done: int, now: datetime) -> bool:
@@ -62,8 +65,22 @@ def history_complete(ch_state: dict, n_done: int) -> bool:
     """
     yt_count = ch_state.get("yt_video_count")
     return bool(ch_state.get("last_scan")) and ch_state.get("todo") == [] \
-        and not ch_state.get("failed") \
+        and not ch_state.get("failed") and not ch_state.get("deferred") \
         and not (isinstance(yt_count, int) and yt_count > n_done)
+
+
+def record_deferred(ch_state: dict, video_id: str) -> None:
+    """Take a live/upcoming video out of the queue until the next re-scan.
+
+    Re-queueing it in the same run used up the whole backfill budget on one id
+    (30 passes, ~11 min) and kept a backlog of 1 that raised the false
+    "Ingestion a zero" alert of 02/01/2027 (issue #77: a scheduled live that
+    never started).
+    """
+    ch_state["todo"] = [v for v in ch_state.get("todo") or [] if v != video_id]
+    deferred = ch_state.setdefault("deferred", [])
+    if video_id not in deferred:
+        deferred.append(video_id)
 
 
 def record_download_failure(ch_state: dict, video_id: str) -> bool:

@@ -75,6 +75,7 @@ def backfill_channel(channel_cfg, processed, state):
         # start them over with fresh attempts.
         ch_state.pop("failed", None)
         ch_state.pop("fail_counts", None)
+        ch_state.pop("deferred", None)  # re-queued by this scan if still missing
         if not todo:
             ch_state["todo"] = []
             save_backfill_state(state)
@@ -107,11 +108,12 @@ def backfill_channel(channel_cfg, processed, state):
         return 1
 
     if status == "premiere":
-        # Live/upcoming Premiere — not yet downloadable. Re-queue, never burn.
+        # Live/upcoming Premiere — not yet downloadable. Never burned: the daily
+        # re-scan re-queues it (see backfill_rules.record_deferred).
         print("  [" + slug + "] Video " + video_id + " is live/upcoming (premiere) - deferring.")
-        ch_state["todo"] = ch_state.get("todo", []) + [video_id]
+        rules.record_deferred(ch_state, video_id)
         save_backfill_state(state)
-        return 1
+        return 0
 
     if status == "absent":
         # Absent from the API response. Could still be a transient blip, so only

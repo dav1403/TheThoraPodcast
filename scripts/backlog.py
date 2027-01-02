@@ -6,7 +6,10 @@ Stdlib only, no I/O: callers load backfill_state.json and the per-channel
 entry counts themselves (local files for the watchdog, R2 for the dashboard).
 
 Per channel of backfill_state.json:
-    len(todo)  +  max(0, yt_video_count - entries in feeds/<slug>.entries.json)
+    len(todo)  +  max(0, yt_video_count - entries in feeds/<slug>.entries.json
+                         - deferred)
+`deferred` = live/upcoming videos: nothing can be downloaded yet, so they are
+not work the pipeline is failing to do.
 
 `todo` is the queue of video ids found on YouTube (/videos, /streams,
 /shorts) but missing from the feed at the last scan; `yt_video_count` is the
@@ -28,7 +31,7 @@ def channel_pending(ch: dict, have: int) -> int:
         n += len(todo)
     yt_count = ch.get("yt_video_count")
     if isinstance(yt_count, int):
-        n += max(0, yt_count - have)
+        n += max(0, yt_count - have - len(ch.get("deferred") or []))
     return n
 
 
