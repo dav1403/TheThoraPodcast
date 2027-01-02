@@ -510,7 +510,7 @@ jobs:
           if [ "$ZERO_STREAK" -lt "$THRESHOLD" ]; then
             # Recovered: close a previously opened alert so it does not linger.
             if [ "$ZERO_STREAK" -eq 0 ] && [ -n "$EXISTING" ]; then
-              gh issue close "$EXISTING" --comment "Auto-résolu : $ADDED épisode(s) ingéré(s) au run ${{ github.run_id }}." 2>/dev/null \
+              gh issue close "$EXISTING" --comment "Auto-résolu au run ${{ github.run_id }} : $ADDED épisode(s) ingéré(s), $PENDING en attente." 2>/dev/null \
                 && echo "Closed stale ingestion issue #$EXISTING." \
                 || echo "Could not auto-close issue #$EXISTING (best-effort)."
             fi

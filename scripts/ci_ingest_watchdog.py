@@ -15,8 +15,9 @@ Mechanism
   - "Pending work" = historical backlog still to fetch, from backfill_state.json:
     queued items (`todo`) plus, per channel, yt_video_count - episodes in feed
     (scripts/backlog.py — the same figure is shown on the private dashboard).
-    When nothing is pending, a zero run means "nothing to do", not a failure,
-    and the streak is left untouched.
+    When nothing is pending, a zero run means "nothing to do", not a failure:
+    the streak goes back to 0, otherwise a streak past the threshold would keep
+    alerting on "0 episode pending" until the next ingestion (issue #77).
 
 State is persisted in feeds/ingest_state.json (committed by the workflow, which
 already stages the whole feeds/ directory).
@@ -99,7 +100,8 @@ def main() -> None:
         state["last_nonzero_run"] = now_iso
     elif pending > 0:
         streak += 1
-    # else: nothing ingested but nothing pending either -> not a failure.
+    else:
+        streak = 0  # nothing ingested but nothing pending either -> not a failure
 
     # The record is only rewritten when what the alerting reads moves (the
     # streak, an ingestion). `last_run` / `last_added` / `last_pending` describe

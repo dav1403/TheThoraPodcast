@@ -138,3 +138,23 @@ def test_freshness_skips_an_identical_build_and_deploys_on_any_input_change():
     assert v(LIVE, "m", 100, 10, False, stats_digest="3:abc", today="2026-11-23")[0] is True
     assert v({**LIVE, "stats_digest": None}, "m", 100, 10, False, **same)[0] is True  # old marker
     assert v(LIVE, "m", 100, 9, True, **same)[0] is False              # never older, even forced
+
+
+def test_watchdog_streak_resets_once_nothing_is_pending(tmp_path, monkeypatch):
+    """Issue #77: a streak past the threshold must not outlive its backlog."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    wd = importlib.import_module("ci_ingest_watchdog")
+    monkeypatch.setattr(wd, "PRE_RUN_COUNTS", tmp_path / "pre.json")
+    (tmp_path / "feeds").mkdir()
+    (tmp_path / "feeds" / "a.entries.json").write_text("[1, 2]")
+    (tmp_path / "pre.json").write_text(json.dumps({"a": 2}))
+    backfill = tmp_path / "backfill_state.json"
+    state = tmp_path / "feeds" / "ingest_state.json"
+    backfill.write_text(json.dumps({"a": {"todo": ["x"]}}))
+    for _ in range(4):
+        wd.main()
+    assert json.loads(state.read_text())["consecutive_zero_runs"] == 4
+    backfill.write_text(json.dumps({"a": {"todo": [], "deferred": ["x"], "yt_video_count": 3}}))
+    wd.main()
+    assert json.loads(state.read_text())["consecutive_zero_runs"] == 0
